@@ -2279,8 +2279,8 @@ struct App {
       screen = Screen::Course;
       return;
     }
-    if (editQuestion.parts.empty() && editQuestion.image.empty()) {
-      showToast("请至少选择一个词汇，或添加题目图片"); return;
+    if (trim(tokenRenderItems(sentenceTokenItems)).empty() && editQuestion.image.empty()) {
+      showToast("请填写句子（可直接输入文字）或添加题目图片"); return;
     }
     for (int i = 0; i < 4; ++i) {
       if (!optionFilled(i, questionOptions[i])) {
@@ -9043,6 +9043,25 @@ int runSmoke(App& app, const fs::path& outputDir) {
     app.editQuestion.segments.push_back({"word", secondId, ""});
     app.editQuestion.segments.push_back({"punct", "", "。"});
     app.editQuestion.parts = {firstId, secondId};
+    app.sentenceTokenItems.clear();
+    {
+      QuestionOptionItem a;
+      a.kind = "vocab";
+      a.vocabId = firstId;
+      app.sentenceTokenItems.push_back(a);
+      QuestionOptionItem comma;
+      comma.kind = "text";
+      comma.text = "，";
+      app.sentenceTokenItems.push_back(comma);
+      QuestionOptionItem b;
+      b.kind = "vocab";
+      b.vocabId = secondId;
+      app.sentenceTokenItems.push_back(b);
+      QuestionOptionItem period;
+      period.kind = "text";
+      period.text = "。";
+      app.sentenceTokenItems.push_back(period);
+    }
     if (Course* oldCourse = app.selectedCourse(); oldCourse && !oldCourse->questions.empty()) {
       oldCourse->questions[0].parts = {firstId};
       oldCourse->questions[0].segments.clear();

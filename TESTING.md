@@ -19,7 +19,9 @@ overlay) and a picker inserts a token at the current cursor. #<code>, # <code> a
 accepted; unknown or unclosed tokens show an error and block save. The stored schema is unchanged:
 parsed text becomes text items and parsed tokens become vocab items in order. Whitespace-only text
 items are preserved (fixed 2026-11-28), so consecutive spaces in token fields and choice sentences
-survive save/reload; only an entirely empty field is treated as empty.
+survive save/reload; only an entirely empty field is treated as empty. Choice-question sentence
+validation now accepts a non-empty plain-text sentence (for example `aaa`) as well as tokens or a
+question image, instead of requiring at least one vocabulary item.
 
 Vocabulary codes now reject #, < and > in the Android/desktop vocabulary editors and in both
 lexicon import paths. Android and desktop project .conlang imports warn when the imported

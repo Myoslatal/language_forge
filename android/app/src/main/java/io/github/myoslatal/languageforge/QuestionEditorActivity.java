@@ -3406,8 +3406,9 @@ public class QuestionEditorActivity extends ForgeActivity {
             }
             options.add(value);
         }
-        if (parts.isEmpty() && (questionImage == null || questionImage.isEmpty())) {
-            toast("请至少选择一个词汇组成句子，或添加题目图片");
+        if (sentenceText().trim().isEmpty()
+                && (questionImage == null || questionImage.isEmpty())) {
+            toast("请填写句子（可直接输入文字）或添加题目图片");
             return;
         }
         int correct = -1;
