@@ -88,6 +88,9 @@ public class LearningActivity extends ForgeActivity {
     private String questionAudioAutoId = "";
     private String listenTtsError = "";
     private TtsSupport tts;
+    private FontStore richFonts;
+    private RichTextRenderer richRenderer;
+    private RichTextBlockBuilder richBlockBuilder;
     private final List<Integer> clozeFilled = new ArrayList<>();
     private final List<LinearLayout> clozeBlankRows = new ArrayList<>();
     private final List<View> clozeCandidateViews = new ArrayList<>();
@@ -117,6 +120,9 @@ public class LearningActivity extends ForgeActivity {
         learningStats = LearningStats.load(projectDirectory);
         vocabulary = new VocabularyStore(projectDirectory);
         vocabulary.load();
+        richFonts = new FontStore(projectDirectory);
+        richBlockBuilder = new RichTextBlockBuilder(this, projectDirectory,
+                "", vocabulary, richFonts);
         posStore = new PosStore(projectDirectory);
         handler = new Handler(Looper.getMainLooper());
         tts = new TtsSupport(this, new TtsSupport.StatusListener() {
@@ -696,6 +702,8 @@ public class LearningActivity extends ForgeActivity {
         if (explainView != null) explainView.setVisibility(View.GONE);
         explainWrongShown = false;
         course = selected;
+        richBlockBuilder = new RichTextBlockBuilder(this, projectDirectory, selected.id,
+                vocabulary, richFonts);
         question = item;
         titleView.setText(item.name == null || item.name.isEmpty() ? "题目" : item.name);
         String mode = ProjectStructure.Question.TYPE_ARRANGE.equals(item.type) ? "词块组句"
@@ -869,7 +877,7 @@ public class LearningActivity extends ForgeActivity {
                 row.addView(number);
                 if (group.isEmpty()) {
                     String fallback = i < item.options.size() ? item.options.get(i) : "";
-                    row.addView(text(fallback, 16, R.color.forge_text));
+                    row.addView(richTextView(fallback, 16, R.color.forge_text));
                 } else {
                     addOptionTextItems(row, group);
                 }
@@ -890,7 +898,9 @@ public class LearningActivity extends ForgeActivity {
                 ForgeButton option = new ForgeButton(this);
                 option.setAllCaps(false);
                 String fallback = i < item.options.size() ? item.options.get(i) : "";
-                option.setText((i + 1) + ". " + fallback);
+                SpannableStringBuilder optionText = new SpannableStringBuilder((i + 1) + ". ");
+                optionText.append(rich(fallback));
+                option.setText(optionText);
                 option.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                 option.setTextSize(16f);
                 option.setPadding(dp(16), 0, dp(16), 0);
@@ -918,31 +928,10 @@ public class LearningActivity extends ForgeActivity {
     }
 
     private void addOptionTextItems(LinearLayout row, List<ProjectStructure.Question.OptionItem> group) {
-        for (ProjectStructure.Question.OptionItem value : group) {
-            if (value.image != null && !value.image.isEmpty()) continue;
-            if ("vocab".equals(value.kind)) {
-                VocabularyEntry entry = findEntry(value.vocabId);
-                if (entry != null && VocabularyEntry.TYPE_IMAGE.equals(entry.type)) {
-                    android.graphics.Bitmap bitmap = MediaFiles.loadProjectImage(projectDirectory,
-                            entry.image);
-                    if (bitmap != null) {
-                        android.widget.ImageView image = new android.widget.ImageView(this);
-                        image.setImageBitmap(bitmap);
-                        image.setAdjustViewBounds(true);
-                        int h = dp(22);
-                        int w = Math.max(dp(22), bitmap.getWidth() * h
-                                / Math.max(1, bitmap.getHeight()));
-                        row.addView(image, new LinearLayout.LayoutParams(w, h));
-                    } else {
-                        row.addView(text("〔图片缺失〕", 12, R.color.forge_warn));
-                    }
-                } else if (entry != null) {
-                    row.addView(text(vocabulary.displayName(entry), 16, R.color.forge_text));
-                }
-            } else if (value.text != null && !value.text.isEmpty()) {
-                row.addView(text(value.text, 16, R.color.forge_text));
-            }
-        }
+        String source = TokenCodec.serialize(group, vocabulary);
+        if (source.isEmpty()) return;
+        TextView view = richTextView(source, 16, R.color.forge_text);
+        row.addView(view);
     }
 
     private LinearLayout optionRowWithImage(LinearLayout row,
@@ -1011,7 +1000,7 @@ public class LearningActivity extends ForgeActivity {
             content.addView(bubble, lp);
         }
         if (item.prompt != null && !item.prompt.isEmpty()) {
-            content.addView(text(item.prompt, 18, R.color.forge_text));
+            content.addView(richTextView(item.prompt, 18, R.color.forge_text));
         }
         renderChoiceOptions(item);
     }
@@ -1057,7 +1046,7 @@ public class LearningActivity extends ForgeActivity {
             }
             content.addView(promptRow);
         } else if (!item.prompt.isEmpty()) {
-            content.addView(text(item.prompt, 18, R.color.forge_text));
+            content.addView(richTextView(item.prompt, 18, R.color.forge_text));
         }
         LinearLayout flow = new LinearLayout(this);
         flow.setOrientation(LinearLayout.VERTICAL);
@@ -1164,7 +1153,7 @@ public class LearningActivity extends ForgeActivity {
         if (explainView == null) return;
         if (!selfTest && question != null && (answered || explainWrongShown)
                 && question.explain != null && !question.explain.trim().isEmpty()) {
-            explainView.setText("解析\n" + question.explain.trim());
+            explainView.setText(rich("解析\n" + question.explain.trim()));
             explainView.setVisibility(View.VISIBLE);
         } else {
             explainView.setVisibility(View.GONE);
@@ -1302,7 +1291,7 @@ public class LearningActivity extends ForgeActivity {
             }
             content.addView(promptRow);
         } else if (item.prompt != null && !item.prompt.isEmpty()) {
-            content.addView(text(item.prompt, 18, R.color.forge_text));
+            content.addView(richTextView(item.prompt, 18, R.color.forge_text));
         }
         String mode = item.customMode == null || item.customMode.isEmpty()
                 ? "choice" : item.customMode;
@@ -1403,7 +1392,7 @@ public class LearningActivity extends ForgeActivity {
         bg.setColor(getColor(R.color.forge_panel)); bg.setCornerRadius(dp(12));
         passageView.setBackground(bg); passageView.setPadding(dp(12), dp(10), dp(12), dp(10));
         content.addView(passageView);
-        if (!item.prompt.isEmpty()) content.addView(text(item.prompt, 18, R.color.forge_text));
+        if (!item.prompt.isEmpty()) content.addView(richTextView(item.prompt, 18, R.color.forge_text));
         if ("type".equals(item.answerMode)) {
             readingInput = new EditText(this);
             readingInput.setHint("输入答案后确认");
@@ -1471,41 +1460,38 @@ public class LearningActivity extends ForgeActivity {
         }
     }
 
-    private CharSequence renderCardSentence(ProjectStructure.Question item) {
-        if (item.segments.isEmpty()) {
-            return item.sentence == null ? "" : item.sentence;
-        }
-        SpannableStringBuilder result = new SpannableStringBuilder();
+    private String cardSentenceSource(ProjectStructure.Question item) {
+        if (item.segments.isEmpty()) return item.sentence == null ? "" : item.sentence;
+        StringBuilder source = new StringBuilder();
         for (ProjectStructure.Question.Segment segment : item.segments) {
             if (segment.word) {
                 VocabularyEntry entry = findEntry(segment.vocabId);
-                if (entry == null) {
-                    result.append("〔词汇已删除〕");
-                } else if (VocabularyEntry.TYPE_IMAGE.equals(entry.type)) {
-                    Bitmap bitmap = MediaFiles.loadProjectImage(projectDirectory, entry.image);
-                    if (bitmap == null) {
-                        result.append("〔手写文字图片缺失〕");
-                    } else {
-                        int height = Math.max(dp(20), (int) (15 * 1.6f * getResources()
-                                .getDisplayMetrics().density));
-                        int width = Math.max(dp(20), bitmap.getWidth() * height
-                                / Math.max(1, bitmap.getHeight()));
-                        int start = result.length();
-                        result.append("\uFFFC");
-                        BitmapDrawable drawable = new BitmapDrawable(getResources(), bitmap);
-                        drawable.setBounds(0, 0, width, height);
-                        result.setSpan(new ImageSpan(drawable, ImageSpan.ALIGN_BASELINE),
-                                start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
-                } else {
-                    result.append(vocabulary.displayName(entry));
-                }
-                result.append(' ');
+                String code = entry == null || entry.codes.isEmpty()
+                        ? segment.vocabId : entry.codes.get(0);
+                source.append("#<").append(code == null ? "" : code).append('>');
             } else {
-                result.append(segment.text);
+                source.append(segment.text == null ? "" : segment.text);
             }
         }
-        return result;
+        return source.toString();
+    }
+
+    private CharSequence renderCardSentence(ProjectStructure.Question item) {
+        if (item.segments.isEmpty()) {
+            return rich(item.sentence == null ? "" : item.sentence);
+        }
+        StringBuilder source = new StringBuilder();
+        for (ProjectStructure.Question.Segment segment : item.segments) {
+            if (segment.word) {
+                VocabularyEntry entry = findEntry(segment.vocabId);
+                String code = entry == null || entry.codes.isEmpty()
+                        ? segment.vocabId : entry.codes.get(0);
+                source.append("#<").append(code == null ? "" : code).append('>');
+            } else {
+                source.append(segment.text == null ? "" : segment.text);
+            }
+        }
+        return rich(source.toString());
     }
 
     private void renderCardQuestion(ProjectStructure.Question item) {
@@ -1527,21 +1513,21 @@ public class LearningActivity extends ForgeActivity {
             content.addView(text(item.card.word, 28, R.color.forge_text));
         }
         if (!item.card.pron.isEmpty()) content.addView(text("/" + item.card.pron + "/", 15, R.color.forge_muted));
-        content.addView(text(item.card.def, 18, R.color.forge_text));
-        if (!item.card.detail.isEmpty()) content.addView(text(item.card.detail, 14, R.color.forge_text));
-        CharSequence cardSentence = renderCardSentence(item);
-        if (cardSentence.length() > 0) {
+        content.addView(richTextView(item.card.def, 18, R.color.forge_text));
+        if (!item.card.detail.isEmpty()) content.addView(richTextView(item.card.detail, 14, R.color.forge_text));
+        String cardSource = cardSentenceSource(item);
+        if (!cardSource.isEmpty()) {
             content.addView(text("例句", 12, R.color.forge_muted));
-            TextView sentenceView = text("", 15, R.color.forge_text);
-            sentenceView.setText(cardSentence);
-            sentenceView.setLineSpacing(0, 1.15f);
-            content.addView(sentenceView);
+            LinearLayout sentenceHost = new LinearLayout(this);
+            sentenceHost.setOrientation(LinearLayout.VERTICAL);
+            richBlockBuilder.render(cardSource, sentenceHost);
+            content.addView(sentenceHost);
         }
         for (ProjectStructure.Question.CardExample ex : item.card.examples) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
-            row.addView(text(ex.l, 15, R.color.forge_text));
-            if (!ex.z.isEmpty()) row.addView(text(ex.z, 13, R.color.forge_muted));
+            row.addView(richTextView(ex.l, 15, R.color.forge_text));
+            if (!ex.z.isEmpty()) row.addView(richTextView(ex.z, 13, R.color.forge_muted));
             content.addView(row);
         }
         content.addView(text("这是介绍卡，不计分；点「继续」进入下一题。", 12, R.color.forge_muted));
@@ -1551,7 +1537,7 @@ public class LearningActivity extends ForgeActivity {
 
     private void renderListenQuestion(ProjectStructure.Question item) {
         content.removeAllViews();
-        if (!item.prompt.isEmpty()) content.addView(text(item.prompt, 20, R.color.forge_text));
+        if (!item.prompt.isEmpty()) content.addView(richTextView(item.prompt, 20, R.color.forge_text));
         java.io.File audioFile = item.audio == null || item.audio.isEmpty()
                 ? null : MediaFiles.resolveProjectFile(projectDirectory, item.audio);
         final boolean audioExists = audioFile != null && audioFile.exists();
@@ -1712,7 +1698,7 @@ public class LearningActivity extends ForgeActivity {
             }
             content.addView(row);
         } else {
-            content.addView(text(item.prompt, 20, R.color.forge_text));
+            content.addView(richTextView(item.prompt, 20, R.color.forge_text));
         }
         typeInput = new EditText(this);
         typeInput.setHint("输入翻译");
@@ -1767,7 +1753,7 @@ public class LearningActivity extends ForgeActivity {
         }
         content.removeAllViews();
         addQuestionAudio(item);
-        if (!item.prompt.isEmpty()) content.addView(text(item.prompt, 20, R.color.forge_text));
+        if (!item.prompt.isEmpty()) content.addView(richTextView(item.prompt, 20, R.color.forge_text));
         content.addView(text("已配对 " + matchMatched.size() + " / " + item.pairs.size(),
                 12, R.color.forge_muted));
         LinearLayout columns = new LinearLayout(this);
@@ -2561,6 +2547,26 @@ public class LearningActivity extends ForgeActivity {
             hintPopup = null;
         }
         stopAudio();
+    }
+
+    private CharSequence rich(String source) {
+        if (richRenderer == null) {
+            richRenderer = new RichTextRenderer(this, projectDirectory,
+                    course == null ? "" : course.id, vocabulary, richFonts,
+                    (file, start, end, label) -> {
+                        String relative = MediaFiles.relativePath(projectDirectory, file);
+                        if (relative == null || relative.isEmpty()) toast("音频文件缺失");
+                        else play(relative, start, end);
+                    });
+        }
+        return richRenderer.render(source);
+    }
+
+    private TextView richTextView(String source, int size, int color) {
+        TextView view = text("", size, color);
+        view.setText(rich(source));
+        view.setMovementMethod(LinkMovementMethod.getInstance());
+        return view;
     }
 
     private VocabularyEntry findEntry(String id) {

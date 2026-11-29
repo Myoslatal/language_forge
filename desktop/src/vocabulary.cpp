@@ -328,6 +328,7 @@ void FontStore::load() {
     FontEntry font;
     font.id = item.value("id", "");
     font.name = item.value("name", "");
+    font.code = item.value("code", "");
     font.file = item.value("file", "");
     font.createdAt = item.value("createdAt", nowMillis());
     if (font.id.empty() || font.file.empty()) continue;
@@ -340,6 +341,7 @@ bool FontStore::save() const {
   for (const auto& font : fonts) {
     root["fonts"].push_back({{"id", font.id},
                              {"name", font.name},
+                             {"code", font.code},
                              {"file", font.file},
                              {"createdAt", font.createdAt}});
   }
@@ -354,6 +356,28 @@ const FontEntry* FontStore::find(const std::string& id) const {
 FontEntry* FontStore::find(const std::string& id) {
   for (auto& font : fonts) if (font.id == id) return &font;
   return nullptr;
+}
+
+const FontEntry* FontStore::findByCode(const std::string& code) const {
+  auto trim = [](std::string value) {
+    const std::size_t begin = value.find_first_not_of(" \t\r\n");
+    const std::size_t end = value.find_last_not_of(" \t\r\n");
+    return begin == std::string::npos ? std::string() : value.substr(begin, end - begin + 1);
+  };
+  auto lower = [](std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+  };
+  const std::string value = trim(code);
+  if (value.empty()) return nullptr;
+  const FontEntry* insensitive = nullptr;
+  for (const auto& font : fonts) {
+    const std::string candidate = trim(font.code);
+    if (candidate == value) return &font;
+    if (lower(candidate) == lower(value)) insensitive = &font;
+  }
+  return insensitive;
 }
 
 fs::path FontStore::fontPath(const FontEntry& font) const {
@@ -463,6 +487,22 @@ bool FontStore::deleteFont(const std::string& id, std::string& error) {
   std::error_code ec;
   if (!file.empty()) fs::remove(file, ec);
   return true;
+}
+
+bool FontStore::setCode(const std::string& id, const std::string& code) {
+  FontEntry* font = find(id);
+  if (!font) return false;
+  const std::string value = code;
+  if (value.find('#') != std::string::npos || value.find('<') != std::string::npos ||
+      value.find('>') != std::string::npos) return false;
+  if (!value.empty()) {
+    for (const auto& other : fonts) {
+      if (other.id == id) continue;
+      if (other.code == value) return false;
+    }
+  }
+  font->code = value;
+  return save();
 }
 
 bool FontStore::setActive(const std::string& id) {

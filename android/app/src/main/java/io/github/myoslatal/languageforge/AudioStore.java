@@ -260,10 +260,14 @@ class AudioStore {
     }
 
     boolean setCode(ProjectAudio audio, String code) {
-        if (audio == null) {
-            return false;
+        if (audio == null) return false;
+        String value = code == null ? "" : code.trim();
+        if (!TokenCodec.isValidCode(value)) return false;
+        for (ProjectAudio other : audios) {
+            if (other != audio && !value.isEmpty() && other.code != null
+                    && other.code.trim().equalsIgnoreCase(value)) return false;
         }
-        audio.code = code == null ? "" : code.trim();
+        audio.code = value;
         if (!save()) {
             load();
             return false;

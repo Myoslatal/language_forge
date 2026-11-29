@@ -261,10 +261,14 @@ class ImageStore {
     }
 
     boolean setCode(ProjectImage image, String code) {
-        if (image == null) {
-            return false;
+        if (image == null) return false;
+        String value = code == null ? "" : code.trim();
+        if (!TokenCodec.isValidCode(value)) return false;
+        for (ProjectImage other : images) {
+            if (other != image && !value.isEmpty() && other.code != null
+                    && other.code.trim().equalsIgnoreCase(value)) return false;
         }
-        image.code = code == null ? "" : code.trim();
+        image.code = value;
         if (!save()) {
             load();
             return false;

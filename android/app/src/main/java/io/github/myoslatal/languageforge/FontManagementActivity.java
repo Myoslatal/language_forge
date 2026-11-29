@@ -23,6 +23,7 @@ import io.github.myoslatal.languageforge.uikit.ForgeBadge;
 import io.github.myoslatal.languageforge.uikit.ForgeButton;
 import io.github.myoslatal.languageforge.uikit.ForgeDialog;
 import io.github.myoslatal.languageforge.uikit.ForgeMenu;
+import io.github.myoslatal.languageforge.uikit.ForgeTextField;
 import io.github.myoslatal.languageforge.uikit.ForgeToast;
 
 /** Project font import/select/delete; only vocabulary content applies the active typeface. */
@@ -97,7 +98,8 @@ public class FontManagementActivity extends ForgeActivity {
         String fileName = file == null ? font.file : file.getName();
         long bytes = file == null ? 0L : file.length();
         name.setText(font.name);
-        meta.setText(fileName + " · " + formatSize(bytes));
+        meta.setText((font.code.isEmpty() ? "编码：未设置" : "编码：" + font.code)
+                + " · " + fileName + " · " + formatSize(bytes));
         current.setVisibility(font.id.equals(store.activeId) ? View.VISIBLE : View.GONE);
         row.setOnClickListener(v -> {
             if (!font.id.equals(store.activeId)) {
@@ -114,9 +116,38 @@ public class FontManagementActivity extends ForgeActivity {
         if (!font.id.equals(store.activeId)) {
             menu.addItem("设为当前", () -> setActive(font.id));
         }
+        menu.addItem("编辑编码", () -> showCodeDialog(font));
         menu.addDivider();
         menu.addItem("删除", () -> confirmDelete(font));
         menu.show(anchor);
+    }
+
+    private void showCodeDialog(ProjectFont font) {
+        ForgeDialog dialog = new ForgeDialog(this);
+        dialog.setTitle("字体编码");
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        ForgeTextField codeField = new ForgeTextField(this);
+        codeField.setLabel("编码");
+        codeField.setHint("用于 #<font#编码#文本#；可留空");
+        codeField.setText(font.code);
+        body.addView(codeField);
+        dialog.setBodyView(body);
+        dialog.setNegativeButton("取消", null);
+        dialog.setPositiveButton("保存", (d, which) -> {
+            String code = codeField.getText().toString().trim();
+            if (!TokenCodec.isValidCode(code)) {
+                toast(TokenCodec.invalidCodeMessage(code));
+                return;
+            }
+            if (!store.setCode(font.id, code)) {
+                toast("编码重复或保存失败");
+                return;
+            }
+            render();
+            toast(code.isEmpty() ? "字体编码已清空" : "字体编码已保存");
+        });
+        dialog.show();
     }
 
     private void setActive(String id) {

@@ -4,6 +4,7 @@ package io.github.myoslatal.languageforge;
 class ProjectFont {
     String id = "";
     String name = "";
+    String code = "";
     String file = "";
     long createdAt;
 }

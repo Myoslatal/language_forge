@@ -256,8 +256,13 @@ public class AudioManagementActivity extends ForgeActivity {
                 toast("音频登记失败");
                 return;
             }
-            if (!store.setCode(target, textOf(codeField))) {
-                toast("保存编码失败");
+            String code = textOf(codeField).trim();
+            if (!TokenCodec.isValidCode(code)) {
+                toast(TokenCodec.invalidCodeMessage(code));
+                return;
+            }
+            if (!store.setCode(target, code)) {
+                toast("编码重复或保存失败");
                 return;
             }
             render();

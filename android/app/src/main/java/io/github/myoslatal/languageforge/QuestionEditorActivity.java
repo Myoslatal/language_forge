@@ -13,6 +13,8 @@ import android.text.Editable;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.ImageSpan;
@@ -23,6 +25,7 @@ import android.widget.LinearLayout;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.text.InputType;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -59,6 +62,9 @@ public class QuestionEditorActivity extends ForgeActivity {
 
     private File projectDirectory;
     private PosStore posStore;
+    private FontStore editFonts;
+    private RichTextRenderer richRenderer;
+    private RichTextBlockBuilder richBlockBuilder;
     private ProjectStructure structure;
     private ProjectStructure.Course course;
     private ProjectStructure.Question question;
@@ -224,6 +230,11 @@ public class QuestionEditorActivity extends ForgeActivity {
         }
         vocabulary = new VocabularyStore(projectDirectory);
         vocabulary.load();
+        editFonts = new FontStore(projectDirectory);
+        richRenderer = new RichTextRenderer(this, projectDirectory,
+                course == null ? "" : course.id, vocabulary, editFonts, null);
+        richBlockBuilder = new RichTextBlockBuilder(this, projectDirectory,
+                course == null ? "" : course.id, vocabulary, editFonts);
         question = questionId == null ? null : structure.findQuestion(course, questionId);
         if (questionId != null && question == null) {
             toast("题目不存在");
@@ -898,6 +909,92 @@ public class QuestionEditorActivity extends ForgeActivity {
         bindSentenceField();
         if (sentenceView != null) sentenceView.setVisibility(View.GONE);
         updateAudioUi();
+        configureMultilineFields(findViewById(R.id.question_editor_root));
+        addEditorPreviewTabs();
+    }
+
+    private void addEditorPreviewTabs() {
+        if (editorScrollContent == null) return;
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(0, 0, 0, dp(8));
+        ForgeButton edit = new ForgeButton(this);
+        edit.setAllCaps(false);
+        edit.setText("编辑");
+        edit.setOnClickListener(v -> { });
+        ForgeButton preview = new ForgeButton(this);
+        preview.setAllCaps(false);
+        preview.setText("文本效果预览");
+        preview.setOnClickListener(v -> showRichPreview());
+        tabs.addView(edit, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        tabs.addView(preview, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        editorScrollContent.addView(tabs, 0);
+    }
+
+    private void showRichPreview() {
+        RichTextRenderer renderer = new RichTextRenderer(this, projectDirectory,
+                course == null ? "" : course.id, vocabulary, editFonts, null);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        final int[] count = {0};
+        collectPreviewFields(editorScrollContent, renderer, fields, count);
+        if (count[0] == 0) fields.addView(text("当前没有可预览的文本字段", 14, R.color.forge_muted));
+        scroll.addView(fields);
+        body.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(520)));
+        ForgeDialog dialog = new ForgeDialog(this);
+        dialog.setTitle("文本效果预览");
+        dialog.setBodyView(body);
+        dialog.setPositiveButton("返回编辑", null);
+        dialog.show();
+    }
+
+    private void collectPreviewFields(View root, RichTextRenderer renderer,
+                                      LinearLayout output, int[] count) {
+        if (root instanceof EditText) {
+            String value = ((EditText) root).getText().toString();
+            if (!value.trim().isEmpty()) {
+                count[0]++;
+                TextView label = text("字段 " + count[0], 11, R.color.forge_muted);
+                output.addView(label);
+                LinearLayout host = new LinearLayout(this);
+                host.setOrientation(LinearLayout.VERTICAL);
+                host.setPadding(0, dp(2), 0, dp(10));
+                richBlockBuilder.render(value, host);
+                output.addView(host);
+            }
+            return;
+        }
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                collectPreviewFields(group.getChildAt(i), renderer, output, count);
+            }
+        }
+    }
+
+    private void configureMultilineFields(View root) {
+        if (root instanceof EditText) {
+            EditText edit = (EditText) root;
+            edit.setSingleLine(false);
+            edit.setHorizontallyScrolling(false);
+            edit.setGravity(Gravity.TOP | Gravity.START);
+            edit.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            edit.setMinLines(1);
+            edit.setMaxLines(16);
+            edit.setVerticalScrollBarEnabled(false);
+        }
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                configureMultilineFields(group.getChildAt(i));
+            }
+        }
     }
 
     private ProjectStructure.Course findCourse(String chapterId, String unitId, String courseId) {
@@ -988,20 +1085,10 @@ public class QuestionEditorActivity extends ForgeActivity {
         if (result.items.isEmpty()) {
             preview.append("（空）");
         } else {
-            for (ProjectStructure.Question.OptionItem item : result.items) {
-                if ("vocab".equals(item.kind)) {
-                    VocabularyEntry entry = findEntry(item.vocabId);
-                    if (entry == null) {
-                        preview.append("〔词汇已删除〕");
-                    } else if (VocabularyEntry.TYPE_IMAGE.equals(entry.type)) {
-                        appendTokenImagePreview(preview, entry);
-                    } else {
-                        preview.append(vocabulary.displayName(entry));
-                    }
-                } else {
-                    preview.append(item.text == null ? "" : item.text);
-                }
-            }
+            preview.append(richRenderer.render(
+                    TokenCodec.serialize(result.items, vocabulary)));
+            binding.preview.setMovementMethod(
+                    android.text.method.LinkMovementMethod.getInstance());
         }
         binding.preview.setText(preview);
         binding.preview.setTextColor(getColor(R.color.forge_muted));
@@ -1031,12 +1118,40 @@ public class QuestionEditorActivity extends ForgeActivity {
                 ForegroundColorSpan.class)) {
             editable.removeSpan(span);
         }
-        for (int[] range : TokenCodec.tokenRanges(editable.toString())) {
+        for (android.text.style.UnderlineSpan span : editable.getSpans(0, editable.length(),
+                android.text.style.UnderlineSpan.class)) {
+            editable.removeSpan(span);
+        }
+        String source = editable.toString();
+        for (int[] range : TokenCodec.tokenRanges(source)) {
             if (range[0] < 0 || range[1] > editable.length()) continue;
             editable.setSpan(new ForegroundColorSpan(getColor(R.color.forge_accent)),
                     range[0], range[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        Matcher colors = Pattern.compile(
+                "#<(?:color|underline|block)#([0-9A-Fa-f]{6,8})").matcher(source);
+        while (colors.find()) underlineColor(editable, colors.group(1),
+                colors.start(1), colors.end(1));
+        Matcher blockFill = Pattern.compile(
+                "#<block#[0-9A-Fa-f]{6,8}#([0-9A-Fa-f]{6,8})").matcher(source);
+        while (blockFill.find()) underlineColor(editable, blockFill.group(1),
+                blockFill.start(1), blockFill.end(1));
         binding.updating = false;
+    }
+
+    private void underlineColor(Editable editable, String hex, int start, int end) {
+        int color;
+        try {
+            long value = Long.parseLong(hex, 16);
+            color = hex.length() == 8 ? (int) value : 0xFF000000 | (int) value;
+        } catch (Exception ignored) {
+            return;
+        }
+        if (start < 0 || end > editable.length()) return;
+        editable.setSpan(new ForegroundColorSpan(color), start, end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        editable.setSpan(new android.text.style.UnderlineSpan(), start, end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     private void insertSelectedTokens(List<String> ids) {

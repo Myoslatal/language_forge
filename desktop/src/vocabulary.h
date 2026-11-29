@@ -50,6 +50,7 @@ struct VocabularyStore {
 struct FontEntry {
   std::string id;
   std::string name;
+  std::string code;
   std::string file;
   std::int64_t createdAt = 0;
 };
@@ -64,10 +65,12 @@ struct FontStore {
   bool save() const;
   const FontEntry* find(const std::string& id) const;
   FontEntry* find(const std::string& id);
+  const FontEntry* findByCode(const std::string& code) const;
   bool importFont(const fs::path& source, const std::string& displayName,
                   FontEntry& imported, std::string& error);
   bool deleteFont(const std::string& id, std::string& error);
   bool setActive(const std::string& id);
+  bool setCode(const std::string& id, const std::string& code);
   bool activeFileValid() const;
   fs::path activeFilePath() const;
   fs::path fontPath(const FontEntry& font) const;

@@ -68,6 +68,7 @@ class FontStore {
                     ProjectFont font = new ProjectFont();
                     font.id = object.optString("id", "").trim();
                     font.name = object.optString("name", "").trim();
+                    font.code = object.optString("code", "").trim();
                     font.file = object.optString("file", "").trim();
                     font.createdAt = object.optLong("createdAt", 0L);
                     if (font.id.isEmpty() || font.name.isEmpty() || font.file.isEmpty()) {
@@ -98,6 +99,7 @@ class FontStore {
                 JSONObject object = new JSONObject();
                 object.put("id", font.id);
                 object.put("name", font.name);
+                object.put("code", font.code);
                 object.put("file", font.file);
                 object.put("createdAt", font.createdAt);
                 array.put(object);
@@ -127,6 +129,35 @@ class FontStore {
             }
         }
         return null;
+    }
+
+    ProjectFont findByCode(String raw) {
+        if (raw == null) return null;
+        String code = raw.trim();
+        if (code.isEmpty()) return null;
+        ProjectFont insensitive = null;
+        for (ProjectFont font : fonts) {
+            if (font.code == null) continue;
+            String candidate = font.code.trim();
+            if (candidate.equals(code)) return font;
+            if (candidate.equalsIgnoreCase(code)) insensitive = font;
+        }
+        return insensitive;
+    }
+
+    boolean setCode(String id, String code) {
+        ProjectFont font = findById(id);
+        if (font == null) return false;
+        String value = code == null ? "" : code.trim();
+        if (!TokenCodec.isValidCode(value)) return false;
+        for (ProjectFont other : fonts) {
+            if (other != font && other.code != null && !value.isEmpty()
+                    && other.code.trim().equalsIgnoreCase(value)) {
+                return false;
+            }
+        }
+        font.code = value;
+        return save();
     }
 
     ProjectFont activeFont() {

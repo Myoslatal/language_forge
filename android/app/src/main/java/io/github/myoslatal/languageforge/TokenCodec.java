@@ -95,15 +95,22 @@ final class TokenCodec {
                 i++;
                 continue;
             }
-            int close = source.indexOf('>', afterHash + 1);
+            int close = findTagEnd(source, afterHash);
             if (close < 0) {
-                result.error = "词汇 token 未闭合：缺少 >";
+                result.error = "标签未闭合：缺少 >";
                 result.rendered = source;
                 return result;
             }
             String rawCode = source.substring(afterHash + 1, close);
-            if (rawCode.indexOf('<') >= 0 || rawCode.indexOf('#') >= 0) {
-                result.error = "词汇 token 内含非法字符：# 或 <";
+            if (rawCode.indexOf('#') >= 0) {
+                // Functional rich-text tags are kept verbatim as text items; the
+                // renderer parses them later and they must round-trip through save.
+                plain.append(source, i, close + 1);
+                i = close + 1;
+                continue;
+            }
+            if (rawCode.indexOf('<') >= 0) {
+                result.error = "词汇 token 内含非法字符：<";
                 result.rendered = source;
                 return result;
             }
@@ -173,11 +180,25 @@ final class TokenCodec {
             int j = i + 1;
             while (j < source.length() && Character.isWhitespace(source.charAt(j))) j++;
             if (j >= source.length() || source.charAt(j) != '<') { i++; continue; }
-            int close = source.indexOf('>', j + 1);
+            int close = findTagEnd(source, j);
             if (close < 0) break;
             ranges.add(new int[]{i, close + 1});
             i = close + 1;
         }
         return ranges;
+    }
+
+    /** Finds the matching >, balancing nested/key-value angle brackets. */
+    private static int findTagEnd(String source, int open) {
+        int depth = 0;
+        for (int i = open; i < source.length(); i++) {
+            char c = source.charAt(i);
+            if (c == '<') depth++;
+            else if (c == '>') {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return -1;
     }
 }

@@ -126,6 +126,7 @@ public class ProjectListActivity extends ForgeActivity {
 
     private void setupTopbar() {
         findViewById(R.id.btn_theme).setOnClickListener(v -> ForgeTheme.toggle(this));
+        findViewById(R.id.btn_help).setOnClickListener(v -> openHelp());
 
         View overflow = findViewById(R.id.btn_overflow);
         overflow.setOnClickListener(v -> {
@@ -135,9 +136,18 @@ public class ProjectListActivity extends ForgeActivity {
                     () -> startActivity(new Intent(this, CatalogActivity.class)));
             menu.addItem("导入项目…", R.drawable.forge_ic_folder, null,
                     this::launchImportPicker);
+            menu.addItem("帮助与格式标签", R.drawable.forge_ic_eye, null, this::openHelp);
             menu.addItem("关于", R.drawable.forge_ic_eye, null, this::showAboutDialog);
             menu.show(overflow);
         });
+    }
+
+    private void openHelp() {
+        Intent intent = new Intent(this, HelpActivity.class);
+        if (!projects.isEmpty()) {
+            intent.putExtra(HelpActivity.EXTRA_FOLDER_NAME, projects.get(0).folderName);
+        }
+        startActivity(intent);
     }
 
     private void setupNewProjectButtons() {

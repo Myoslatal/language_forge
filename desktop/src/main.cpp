@@ -33,6 +33,7 @@
 #include "pos.h"
 #include "resource_scope.h"
 #include "tts.h"
+#include "rich_text.h"
 #include <SDL_mixer.h>
 #include "nlohmann/json.hpp"
 
@@ -316,6 +317,28 @@ void SDLCALL recordCallback(void*, Uint8* stream, int length) {
 static int clozeBlankCount(const std::string& text);
 static std::vector<std::string> clozeSplit(const std::string& text);
 
+static bool drawAutoMultiline(const char* id, char* buffer, std::size_t size,
+                              int minLines = 1) {
+  if (!buffer || size == 0) return false;
+  const std::string value(buffer);
+  int lines = std::max(1, minLines);
+  std::size_t start = 0;
+  const float width = std::max(120.0f, ImGui::GetContentRegionAvail().x - 18.0f);
+  while (start <= value.size()) {
+    const std::size_t newline = value.find('\n', start);
+    const std::string line = value.substr(start, newline == std::string::npos
+        ? std::string::npos : newline - start);
+    const float textWidth = ImGui::CalcTextSize(line.c_str()).x;
+    lines += static_cast<int>(std::max(0.0f, textWidth - 1.0f) / width);
+    if (newline == std::string::npos) break;
+    start = newline + 1;
+  }
+  const float height = ImGui::GetTextLineHeightWithSpacing() * std::max(1, lines)
+      + ImGui::GetStyle().FramePadding.y * 2.0f;
+  return ImGui::InputTextMultiline(id, buffer, size, ImVec2(-1, height),
+                                   ImGuiInputTextFlags_NoHorizontalScroll);
+}
+
 struct App {
   std::unique_ptr<Store> store;
   SDL_Window* window = nullptr;
@@ -324,7 +347,7 @@ struct App {
   bool dark = false;
   bool running = true;
 
-  enum class Screen { Home, Structure, Course, Resources, Vocabulary, VocabularyEditor, Fonts, Images, Audios, Pos, QuestionEditor, Learning, VocabHints };
+  enum class Screen { Home, Structure, Course, Resources, Vocabulary, VocabularyEditor, Fonts, Images, Audios, Pos, QuestionEditor, Learning, VocabHints, Help };
   Screen screen = Screen::Home;
   std::vector<ProjectSummary> projects;
   ProjectSummary project;
@@ -410,6 +433,11 @@ struct App {
   std::vector<Uint8> recordBuffer;
   double recordStart = 0.0;
   ImFont* vocabFont = nullptr;
+  ImFont* richBoldFont = nullptr;
+  ImFont* richItalicFont = nullptr;
+  std::map<std::string, ImFont*> richFontCache;
+  double audioPlayStart = 0.0;
+  double audioPlayDuration = 0.0;
   std::string pendingImagePath;
   std::string originalImagePath;
   std::string removedImagePath;
@@ -517,6 +545,8 @@ struct App {
   bool learningRunFinished = false;
   bool learningScrollTop = false;
   bool learningSelfTest = false;
+  bool helpShowTags = false;
+  bool questionPreviewMode = false;
   std::string learningModeCourseId;
   bool learningModeDialogPending = false;
   std::map<std::string, std::string> courseVocabHints;
@@ -2976,13 +3006,28 @@ struct App {
     char buffer[4096];
     std::snprintf(buffer, sizeof(buffer), "%s", text.c_str());
     const std::string inputId = "##token_" + key;
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+    int logicalLines = 1;
+    std::size_t lineStart = 0;
+    const float availWidth = std::max(80.0f, ImGui::GetContentRegionAvail().x - 16.0f);
+    while (lineStart <= text.size()) {
+      const std::size_t newline = text.find('\n', lineStart);
+      const std::string line = text.substr(lineStart, newline == std::string::npos
+          ? std::string::npos : newline - lineStart);
+      const float width = ImGui::CalcTextSize(line.c_str()).x;
+      logicalLines += static_cast<int>(std::max(0.0f, width - 1.0f) / availWidth);
+      if (newline == std::string::npos) break;
+      lineStart = newline + 1;
+    }
+    const float lineHeight = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().FramePadding.y * 2;
+    const float inputHeight = std::max(lineHeight * 2.0f, lineHeight * std::max(1, logicalLines));
     ImGui::SetNextItemWidth(-1);
-    const bool changed = ImGui::InputText(inputId.c_str(), buffer, sizeof(buffer));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+    const bool changed = ImGui::InputTextMultiline(inputId.c_str(), buffer, sizeof(buffer),
+        ImVec2(-1, inputHeight), ImGuiInputTextFlags_NoHorizontalScroll);
     ImGui::PopStyleColor();
     const ImGuiID itemId = ImGui::GetItemID();
-    const ImVec2 rectMin = ImGui::GetItemRectMin();
-    const ImVec2 rectMax = ImGui::GetItemRectMax();
+    const ImVec2 fieldMin = ImGui::GetItemRectMin();
+    const ImVec2 fieldMax = ImGui::GetItemRectMax();
     if (changed) {
       text = buffer;
       applyTokenText(key, items, mirror, mirrorSize, preserveImages);
@@ -2992,33 +3037,77 @@ struct App {
     if (ImGuiInputTextState* state = ImGui::GetInputTextState(itemId)) {
       tokenCursors[key] = state->GetCursorPos();
     }
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImVec2 padding = ImGui::GetStyle().FramePadding;
-    const ImVec2 origin(rectMin.x + padding.x, rectMin.y + padding.y);
-    const ImU32 normal = ImGui::GetColorU32(ImGuiCol_Text);
-    const ImU32 accent = IM_COL32(47, 111, 235, 255);
-    float x = origin.x;
-    int cursor = 0;
-    const auto ranges = tokenRanges(text);
-    for (const auto& range : ranges) {
-      const std::string before = text.substr(cursor, range.first - cursor);
-      if (!before.empty()) {
-        draw->AddText(origin + ImVec2(x - origin.x, 0), normal, before.c_str());
-        x += ImGui::CalcTextSize(before.c_str()).x;
+    {
+      const auto ranges = tokenRanges(text);
+      const ImVec2 pad = ImGui::GetStyle().FramePadding;
+      const float maxX = fieldMax.x - pad.x;
+      float x = fieldMin.x + pad.x;
+      float y = fieldMin.y + pad.y;
+      const float lineH = ImGui::GetTextLineHeight();
+      const ImU32 normal = ImGui::GetColorU32(ImGuiCol_Text);
+      const ImU32 accent = IM_COL32(47, 111, 235, 255);
+      struct PreviewColor { int start; int end; ImU32 color; };
+      std::vector<PreviewColor> previewColors;
+      auto hexColor = [](const std::string& hex) -> ImU32 {
+        if (hex.size() != 6 && hex.size() != 8) return 0;
+        unsigned long value = std::strtoul(hex.c_str(), nullptr, 16);
+        return hex.size() == 8
+            ? IM_COL32((value >> 16) & 255, (value >> 8) & 255, value & 255,
+                       (value >> 24) & 255)
+            : IM_COL32((value >> 16) & 255, (value >> 8) & 255, value & 255, 255);
+      };
+      auto collectColor = [&](std::size_t marker, std::size_t prefixLen) {
+        std::size_t start = marker + prefixLen;
+        std::size_t end = text.find('#', start);
+        if (end == std::string::npos) return;
+        ImU32 value = hexColor(text.substr(start, end - start));
+        if (value) previewColors.push_back({static_cast<int>(start),
+                                            static_cast<int>(end), value});
+      };
+      for (const char* prefix : {"#<color#", "#<underline#", "#<block#"}) {
+        std::size_t marker = 0;
+        while ((marker = text.find(prefix, marker)) != std::string::npos) {
+          collectColor(marker, std::strlen(prefix));
+          if (std::strcmp(prefix, "#<block#") == 0) {
+            std::size_t firstEnd = text.find('#', marker + std::strlen(prefix));
+            if (firstEnd != std::string::npos && firstEnd + 1 < text.size()) {
+              collectColor(firstEnd, 1);
+            }
+          }
+          marker += std::strlen(prefix);
+        }
       }
-      const std::string token = text.substr(range.first, range.second - range.first);
-      draw->AddText(origin + ImVec2(x - origin.x, 0), accent, token.c_str());
-      x += ImGui::CalcTextSize(token.c_str()).x;
-      cursor = range.second;
-    }
-    const std::string tail = text.substr(cursor);
-    if (!tail.empty()) draw->AddText(origin + ImVec2(x - origin.x, 0), normal, tail.c_str());
-    if (ImGui::IsItemActive()) {
-      const int at = std::min(static_cast<int>(text.size()), std::max(0, tokenCursors[key]));
-      const std::string prefix = text.substr(0, at);
-      const float cx = origin.x + ImGui::CalcTextSize(prefix.c_str()).x;
-      draw->AddLine(ImVec2(cx, rectMin.y + padding.y),
-                    ImVec2(cx, rectMax.y - padding.y), normal, 1.0f);
+      std::size_t index = 0;
+      while (index < text.size()) {
+        unsigned char lead = static_cast<unsigned char>(text[index]);
+        std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : 4;
+        length = std::min(length, text.size() - index);
+        const std::string glyph = text.substr(index, length);
+        if (glyph == "\n") { x = fieldMin.x + pad.x; y += lineH; index += length; continue; }
+        const float width = ImGui::CalcTextSize(glyph.c_str()).x;
+        if (x + width > maxX && x > fieldMin.x + pad.x) {
+          x = fieldMin.x + pad.x;
+          y += lineH;
+        }
+        bool highlighted = false;
+        for (const auto& range : ranges) {
+          if (static_cast<int>(index) >= range.first && static_cast<int>(index) < range.second) {
+            highlighted = true; break;
+          }
+        }
+        ImGui::GetWindowDrawList()->AddText(ImVec2(x, y), highlighted ? accent : normal,
+                                            glyph.c_str());
+        for (const auto& preview : previewColors) {
+          if (static_cast<int>(index) == preview.start) {
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(x, y + lineH - 1),
+                ImVec2(x + width * static_cast<float>(preview.end - preview.start),
+                       y + lineH - 1), preview.color, 1.5f);
+            break;
+          }
+        }
+        x += width;
+        index += length;
+      }
     }
     const auto errorIt = tokenErrors.find(key);
     if (errorIt != tokenErrors.end()) {
@@ -3141,8 +3230,7 @@ struct App {
       } else {
         char buffer[512];
         std::snprintf(buffer, sizeof(buffer), "%s", items[j].text.c_str());
-        ImGui::SetNextItemWidth(150);
-        if (ImGui::InputText("##fragment", buffer, sizeof(buffer))) {
+        if (drawAutoMultiline("##fragment", buffer, sizeof(buffer), 1)) {
           items[j].text = buffer;
           const std::string mirrored = optionMirror(items);
           std::snprintf(mirror, mirrorSize, "%s", mirrored.c_str());
@@ -4225,6 +4313,8 @@ struct App {
     audioPlaying = false;
     playingAudioFile.clear();
     audioPlayDeadline = 0.0;
+    audioPlayStart = 0.0;
+    audioPlayDuration = 0.0;
   }
 
   void playAudioPath(const fs::path& path, const std::string& label, int startMs, int endMs) {
@@ -4248,6 +4338,8 @@ struct App {
     audioPlaying = true;
     playingAudioFile = label;
     audioPlayDeadline = ImGui::GetTime() + std::max(0.1, (endMs - startMs) / 1000.0);
+    audioPlayStart = ImGui::GetTime();
+    audioPlayDuration = std::max(0.1, (endMs - startMs) / 1000.0);
     std::fprintf(stderr, "FORGE_AUDIO play %s label=%s %d..%d\n", utf8(path).c_str(),
                  label.c_str(), startMs, endMs);
   }
@@ -4711,6 +4803,44 @@ ImFont* loadFont(App& app) {
     if (font) {
       app.font = font;
       addLatinFallback(18.0f);
+      const char* boldPaths[] = {
+          "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+          "/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc",
+          "C:/Windows/Fonts/msyhbd.ttc",
+      };
+      for (const char* boldPath : boldPaths) {
+        std::error_code ec;
+        if (!fs::exists(pathFromUtf8(boldPath), ec)) continue;
+        ImFontConfig boldCfg;
+        boldCfg.FontNo = 0;
+        boldCfg.OversampleH = 2;
+        boldCfg.OversampleV = 2;
+        app.richBoldFont = addFontFromPath(pathFromUtf8(boldPath), 18.0f, &boldCfg,
+                                           io.Fonts->GetGlyphRangesChineseFull());
+        if (app.richBoldFont) break;
+      }
+      const char* italicPaths[] = {
+          "/usr/share/fonts/Adwaita/AdwaitaSans-Italic.ttf",
+          "/usr/share/fonts/gsfonts/NimbusSans-Italic.otf",
+      };
+      for (const char* italicPath : italicPaths) {
+        std::error_code ec;
+        if (!fs::exists(pathFromUtf8(italicPath), ec)) continue;
+        ImFontConfig italicCfg;
+        italicCfg.OversampleH = 2;
+        italicCfg.OversampleV = 2;
+        app.richItalicFont = addFontFromPath(pathFromUtf8(italicPath), 18.0f, &italicCfg,
+                                             io.Fonts->GetGlyphRangesDefault());
+        if (app.richItalicFont) {
+          ImFontConfig merge;
+          merge.MergeMode = true;
+          merge.OversampleH = 2;
+          merge.OversampleV = 2;
+          addFontFromPath(pathFromUtf8("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+                          18.0f, &merge, io.Fonts->GetGlyphRangesChineseFull());
+          break;
+        }
+      }
       return font;
     }
   }
@@ -4790,12 +4920,101 @@ void cardStatsText(const ProjectSummary& project, std::string& stats) {
               project.stats.questions, project.words);
 }
 
+void drawRichText(App& app, const std::string& source, float scale = 1.0f);
+
+void renderHelp(App& app) {
+  app.ensureVocabularyLoaded();
+  if (!app.helpShowTags) {
+    pageTitle("HELP", "帮助", "Nostongue Forge 使用帮助");
+    if (ImGui::Button("格式标签用法", ImVec2(220, 40))) app.helpShowTags = true;
+    ImGui::Spacing();
+    ImGui::TextWrapped("格式标签帮助页本身由新的富文本渲染器绘制；支持词条、资源、颜色、字号、字体、表格、边框、下划线、换行和转义。");
+    ImGui::Spacing();
+    ImGui::TextDisabled("常用入口");
+    ImGui::TextWrapped("项目资源：词汇、字体、图片、音频编码\n题目编辑器：编辑 / 文本效果预览切换\n标签示例：#<word#aaa#>、#<img#图片编码#>、#<audio#音频编码#>、#<font#字体编码#文本#>");
+    return;
+  }
+  if (ImGui::Button("← 帮助", ImVec2(110, 30))) { app.helpShowTags = false; return; }
+  ImGui::SameLine();
+  ImGui::TextDisabled("格式标签用法");
+  ImGui::Spacing();
+  ImGui::PushFont(nullptr, 23.0f);
+  ImGui::TextUnformatted("格式标签帮助");
+  ImGui::PopFont();
+  ImGui::TextWrapped("所有题目文本都支持 #<...> 富文本标签。普通 #<编码> 仍是词汇引用；内容含 # 时按功能标签解析；未知或不完整标签原样显示，不会崩溃。");
+  ImGui::Spacing();
+  ImGui::TextDisabled("效果预览（由同一渲染器绘制）");
+  std::string source;
+  source += "#<title#1#富文本效果#>#<endl#>";
+  source += "普通文本 + #<color#ff3366#彩色#<size#1.25#缩放#>#> + #<strong#Strong 加粗#> + #<b#Bold 粗体#> + #<i#Italic 斜体#> + #<underline#ff9900#彩色下划线#>#<endl#>";
+  source += "转义：#<l#> 小于、#<r#> 大于、#<s#> 井号；换行用 #<endl#>。#<endl#>";
+  const VocabEntry* text = nullptr;
+  const VocabEntry* unicode = nullptr;
+  const VocabEntry* combo = nullptr;
+  const VocabEntry* imageWord = nullptr;
+  if (app.vocabulary) {
+    for (const auto& entry : app.vocabulary->entries) {
+      if (!text && entry.type == "text" && !entry.codes.empty()) text = &entry;
+      if (!unicode && entry.type == "unicode" && !entry.codes.empty()) unicode = &entry;
+      if (!combo && entry.type == "combo" && !entry.codes.empty()) combo = &entry;
+      if (!imageWord && entry.type == "image" && !entry.codes.empty()) imageWord = &entry;
+    }
+  }
+  if (text) source += "word：" + std::string("#<word#") + text->codes.front() + "#>#<endl#>";
+  if (unicode) source += "Unicode：" + std::string("#<word#") + unicode->codes.front() + "#>#<endl#>";
+  if (combo) source += "组合：" + std::string("#<word#") + combo->codes.front() + "#>#<endl#>";
+  if (imageWord) source += "手写图片词：" + std::string("#<word#") + imageWord->codes.front() + "#>#<endl#>";
+  if (text && !text->audio.empty()) source += "wordaudio：" + std::string("#<wordaudio#") + text->codes.front() + "#>#<endl#>";
+  app.ensureImagesLoaded();
+  app.ensureCourseImagesLoaded();
+  const ImageEntry* imageResource = nullptr;
+  if (app.imageStore) for (const auto& image : app.imageStore->images) if (!image.code.empty()) imageResource = &image;
+  if (!imageResource && app.courseImageStore) for (const auto& image : app.courseImageStore->images) if (!image.code.empty()) imageResource = &image;
+  if (imageResource) source += "img：" + std::string("#<img#") + imageResource->code + "#>#<endl#>";
+  app.ensureAudioLoaded();
+  app.ensureCourseAudioLoaded();
+  const AudioEntry* audioResource = nullptr;
+  if (app.audioStore) for (const auto& audio : app.audioStore->audios) if (!audio.code.empty()) audioResource = &audio;
+  if (!audioResource && app.courseAudioStore) for (const auto& audio : app.courseAudioStore->audios) if (!audio.code.empty()) audioResource = &audio;
+  if (audioResource) source += "audio：" + std::string("#<audio#") + audioResource->code + "#>#<endl#>";
+  if (app.fonts && !app.fonts->fonts.empty()) {
+    const FontEntry* font = &app.fonts->fonts.front();
+    if (!font->code.empty()) source += "font：" + std::string("#<font#") + font->code + "#Font ABC / 字体示例#>#<endl#>";
+  }
+  source += "table：#<table#行1<格A#<b#格B粗#>>#行2<格C#格D>>#<endl#>";
+  source += "block：#<block#ff3366#fff3cd#2#边框/填充框#>#<endl#>";
+  source += "未知标签安全显示：#<no-such-tag#x#>";
+  drawRichText(app, source);
+  ImGui::Spacing();
+  ImGui::TextDisabled("语法速查");
+  ImGui::TextWrapped("标签形式：#<名称#参数1#参数2#...>\n"
+      "转义：#<l#> = <   #<r#> = >   #<s#> = #   #<endl#> = 换行\n"
+      "普通词汇：#<编码#>（全部词条类型，图片词显示图片）\n"
+      "word：#<word#编码#>；wordaudio：#<wordaudio#编码#>（示例音频）\n"
+      "audio：#<audio#资源编码#>；img：#<img#资源编码#>\n"
+      "color：#<color#ff3366#文本#>；size：#<size#1.2#文本#>\n"
+      "font：#<font#字体编码#文本#>；strong/b/i；title\n"
+      "block：#<block#边框色#填充色#厚度#文本#>\n"
+      "underline：#<underline#颜色#文本#>\n"
+      "table：#<table#行1<格1#格2>#行2<格3#格4>>\n"
+      "颜色：6 位 RRGGBB 或 8 位 AARRGGBB，不写 #；写 # 时使用 #<s#> 转义。");
+}
+
 void renderHome(App& app) {
   pageTitle("PROJECT LIBRARY", "我的项目",
             "项目级数据保存在本机；创建、结构、题目与导入导出均可离线使用。");
   ImGui::SameLine();
   const float right = ImGui::GetWindowWidth() - 360;
   if (right > 0) ImGui::SetCursorPosX(right);
+  if (ImGui::Button("帮助", ImVec2(80, 34))) {
+    if (!app.projects.empty()) {
+      app.folder = app.projects.front().folder;
+      app.ensureVocabularyLoaded();
+    }
+    app.helpShowTags = false;
+    app.screen = App::Screen::Help;
+  }
+  ImGui::SameLine();
   if (ImGui::Button("导入 .conlang", ImVec2(140, 34))) app.openBrowser(App::BrowserMode::ImportConlang);
   ImGui::SameLine();
   if (ImGui::Button("＋ 新建项目", ImVec2(140, 34))) {
@@ -5126,6 +5345,33 @@ void renderQuestionEditor(App& app) {
   if (right > 0) ImGui::SetCursorPosX(right);
   if (ImGui::Button("保存题目##question_save_top", ImVec2(120, 34))) app.saveQuestion();
   ImGui::Spacing();
+  if (ImGui::Button("编辑##question_edit_tab", ImVec2(160, 34))) app.questionPreviewMode = false;
+  ImGui::SameLine();
+  if (ImGui::Button("文本效果预览##question_preview_tab", ImVec2(200, 34))) app.questionPreviewMode = true;
+  ImGui::Spacing();
+  if (app.questionPreviewMode) {
+    auto field = [&](const std::string& label, const std::string& source) {
+      if (source.empty()) return;
+      ImGui::TextDisabled("%s", label.c_str());
+      drawRichText(app, source);
+    };
+    drawRichText(app, "#<title#1#文本效果预览#>");
+    field("句子", app.editQuestion.sentence);
+    field("题干", app.editQuestion.prompt);
+    field("解析", app.explainInput);
+    for (const auto& entry : app.tokenTexts) field("字段 " + entry.first, entry.second);
+    field("卡片词形", app.cardWordInput);
+    field("卡片释义", app.cardDefInput);
+    field("卡片说明", app.cardDetailInput);
+    for (const auto& example : app.editQuestion.card.examples) {
+      field("例句", example.l);
+      field("例句翻译", example.z);
+    }
+    if (ImGui::Button("返回编辑##question_preview_back", ImVec2(140, 34))) {
+      app.questionPreviewMode = false;
+    }
+    return;
+  }
   int typeIndex = app.editQuestion.type == "arrange" ? 1
                   : app.editQuestion.type == "match" ? 2
                   : app.editQuestion.type == "type" ? 3
@@ -5166,7 +5412,7 @@ void renderQuestionEditor(App& app) {
                                   sizeof(app.clozeTextInput), ImVec2(-1, 100))) app.questionDirty = true;
     ImGui::TextUnformatted("问题/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##cloze_prompt", app.clozePromptInput, sizeof(app.clozePromptInput))) app.questionDirty = true;
+    if (drawAutoMultiline("##cloze_prompt", app.clozePromptInput, sizeof(app.clozePromptInput), 2)) app.questionDirty = true;
     if (ImGui::Button("题干选词##cloze_prompt_pick", ImVec2(100, 26))) {
       app.pickerForClozeWord = true;
       app.pickerForChoiceOption = false;
@@ -5221,7 +5467,7 @@ void renderQuestionEditor(App& app) {
     }
     ImGui::TextUnformatted("问题/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##reading_prompt", app.readingPromptInput,
+    if (drawAutoMultiline("##reading_prompt", app.readingPromptInput,
                          sizeof(app.readingPromptInput))) app.questionDirty = true;
     if (app.readingMode == 1) {
       ImGui::TextUnformatted("可接受答案（一行一个）");
@@ -5277,7 +5523,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "card") {
     ImGui::TextUnformatted("词形");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##card_word", app.cardWordInput, sizeof(app.cardWordInput))) {
+    if (drawAutoMultiline("##card_word", app.cardWordInput, sizeof(app.cardWordInput))) {
       app.questionDirty = true;
       if (!app.editQuestion.card.wordVocabId.empty() && app.vocabulary) {
         const VocabEntry* wordEntry = app.vocabulary->find(app.editQuestion.card.wordVocabId);
@@ -5303,7 +5549,7 @@ void renderQuestionEditor(App& app) {
     }
     ImGui::TextUnformatted("发音");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##card_pron", app.cardPronInput, sizeof(app.cardPronInput))) app.questionDirty = true;
+    if (drawAutoMultiline("##card_pron", app.cardPronInput, sizeof(app.cardPronInput))) app.questionDirty = true;
     ImGui::TextUnformatted("释义");
     if (ImGui::InputTextMultiline("##card_def", app.cardDefInput, sizeof(app.cardDefInput), ImVec2(-1, 70))) app.questionDirty = true;
     ImGui::TextUnformatted("补充说明");
@@ -5323,10 +5569,10 @@ void renderQuestionEditor(App& app) {
       std::snprintf(l, sizeof(l), "%s", ex.l.c_str());
       std::snprintf(z, sizeof(z), "%s", ex.z.c_str());
       ImGui::SetNextItemWidth(360);
-      if (ImGui::InputText("##card_ex_l", l, sizeof(l))) { ex.l = l; app.questionDirty = true; }
+      if (drawAutoMultiline("##card_ex_l", l, sizeof(l))) { ex.l = l; app.questionDirty = true; }
       ImGui::SameLine();
       ImGui::SetNextItemWidth(360);
-      if (ImGui::InputText("##card_ex_z", z, sizeof(z))) { ex.z = z; app.questionDirty = true; }
+      if (drawAutoMultiline("##card_ex_z", z, sizeof(z))) { ex.z = z; app.questionDirty = true; }
       ImGui::SameLine();
       if (ImGui::Button("×##card_ex_del", ImVec2(26, 22))) {
         app.editQuestion.card.examples.erase(app.editQuestion.card.examples.begin() + i);
@@ -5374,7 +5620,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "dialog") {
     ImGui::TextUnformatted("题干/提示");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##dialog_prompt", "默认：选出最合适的回答",
+    if (drawAutoMultiline("##dialog_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }
@@ -5387,13 +5633,13 @@ void renderQuestionEditor(App& app) {
       std::snprintf(who, sizeof(who), "%s", line.who.c_str());
       std::snprintf(text, sizeof(text), "%s", line.text.c_str());
       ImGui::SetNextItemWidth(110);
-      if (ImGui::InputTextWithHint("##dialog_who", "角色", who, sizeof(who))) {
+      if (drawAutoMultiline("##dialog_who", who, sizeof(who))) {
         line.who = who;
         app.questionDirty = true;
       }
       ImGui::SameLine();
       ImGui::SetNextItemWidth(430);
-      if (ImGui::InputTextWithHint("##dialog_text", "台词（留空 = 待补全）", text,
+      if (drawAutoMultiline("##dialog_text", text,
                                    sizeof(text))) {
         line.text = text;
         app.questionDirty = true;
@@ -5453,20 +5699,20 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "listen") {
     ImGui::TextUnformatted("题干/说明（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##listen_prompt", "题干/说明",
+    if (drawAutoMultiline("##listen_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }
     ImGui::Separator();
     ImGui::TextUnformatted("朗读文本（TTS；音频缺失时使用，留空则用题干）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##listen_tts", "例如：et",
+    if (drawAutoMultiline("##listen_tts",
                                  app.ttsTextInput, sizeof(app.ttsTextInput))) {
       app.questionDirty = true;
     }
     ImGui::TextUnformatted("朗读语言（BCP-47，留空用项目设置）");
     ImGui::SetNextItemWidth(-260);
-    if (ImGui::InputTextWithHint("##listen_tts_lang", "例如：en-US",
+    if (drawAutoMultiline("##listen_tts_lang",
                                  app.ttsLangInput, sizeof(app.ttsLangInput))) {
       app.questionDirty = true;
     }
@@ -5581,7 +5827,7 @@ void renderQuestionEditor(App& app) {
       std::snprintf(match, sizeof(match), "%s", rule.match.c_str());
       std::snprintf(hint, sizeof(hint), "%s", rule.text.c_str());
       ImGui::SetNextItemWidth(180);
-      if (ImGui::InputTextWithHint("##warn_match", "触发写法", match, sizeof(match))) {
+      if (drawAutoMultiline("##warn_match", match, sizeof(match))) {
         rule.match = match; app.questionDirty = true;
       }
       ImGui::SameLine();
@@ -5592,7 +5838,7 @@ void renderQuestionEditor(App& app) {
       }
       ImGui::SameLine();
       ImGui::SetNextItemWidth(260);
-      if (ImGui::InputTextWithHint("##warn_text", "提示语（可空）", hint, sizeof(hint))) {
+      if (drawAutoMultiline("##warn_text", hint, sizeof(hint))) {
         rule.text = hint; app.questionDirty = true;
       }
       ImGui::SameLine();
@@ -5614,7 +5860,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "match") {
     ImGui::TextUnformatted("配对说明/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##match_prompt", "配对说明/题干",
+    if (drawAutoMultiline("##match_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }
@@ -5682,7 +5928,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "custom") {
     ImGui::TextUnformatted("自定义题型名称（必填）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##custom_label", "例如：语法判断", app.customLabelInput,
+    if (drawAutoMultiline("##custom_label", app.customLabelInput,
                                  sizeof(app.customLabelInput))) {
       app.questionDirty = true;
     }
@@ -5693,7 +5939,7 @@ void renderQuestionEditor(App& app) {
     }
     ImGui::TextUnformatted("问题/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##custom_prompt", app.customPromptInput,
+    if (drawAutoMultiline("##custom_prompt", app.customPromptInput,
                          sizeof(app.customPromptInput))) {
       app.questionDirty = true;
     }
@@ -5761,8 +6007,7 @@ void renderQuestionEditor(App& app) {
         ImGui::PushID(static_cast<int>(i) + 30000);
         char buffer[256];
         std::snprintf(buffer, sizeof(buffer), "%s", block.text.c_str());
-        ImGui::SetNextItemWidth(360);
-        if (ImGui::InputText("##custom_block", buffer, sizeof(buffer))) {
+        if (drawAutoMultiline("##custom_block", buffer, sizeof(buffer), 1)) {
           block.text = buffer;
           app.questionDirty = true;
         }
@@ -5790,7 +6035,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "arrange") {
     ImGui::TextUnformatted("题干/释义（必填）");
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##arrange_prompt", "给学习者的题干/释义",
+    if (drawAutoMultiline("##arrange_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }
@@ -5815,7 +6060,7 @@ void renderQuestionEditor(App& app) {
       char buffer[256];
       std::snprintf(buffer, sizeof(buffer), "%s", block.text.c_str());
       ImGui::SetNextItemWidth(360);
-      if (ImGui::InputText("##block", buffer, sizeof(buffer))) {
+      if (drawAutoMultiline("##block", buffer, sizeof(buffer))) {
         block.text = buffer;
         app.questionDirty = true;
       }
@@ -6217,38 +6462,319 @@ void renderLearningModeDialog(App& app) {
   ImGui::EndPopup();
 }
 
-void drawCardSentenceContent(App& app, const Question& question) {
-  if (question.segments.empty()) {
-    if (!question.sentence.empty()) ImGui::TextWrapped("%s", question.sentence.c_str());
+void drawRichInline(App& app, const std::vector<RichNode>& nodes, float scale);
+
+ImFont* richFontFor(App& app, const std::string& code, float size) {
+  if (!app.fonts || code.empty()) return nullptr;
+  const FontEntry* font = app.fonts->findByCode(code);
+  if (!font) return nullptr;
+  const fs::path path = app.fonts->fontPath(*font);
+  if (path.empty() || !fs::exists(path)) return nullptr;
+  const std::string key = utf8(path) + "@" + std::to_string(static_cast<int>(size * 10));
+  auto found = app.richFontCache.find(key);
+  if (found != app.richFontCache.end()) return found->second;
+  ImFont* loaded = ImGui::GetIO().Fonts->AddFontFromFileTTF(
+      utf8(path).c_str(), size, nullptr, ImGui::GetIO().Fonts->GetGlyphRangesDefault());
+  if (loaded) {
+    // Keep project-font glyphs where available and fall back to CJK for missing glyphs.
+    ImFontConfig merge;
+    merge.MergeMode = true;
+    merge.OversampleH = 2;
+    merge.OversampleV = 2;
+    for (const char* fallback : {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                                 "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"}) {
+      std::error_code ec;
+      if (!fs::exists(pathFromUtf8(fallback), ec)) continue;
+      ImGui::GetIO().Fonts->AddFontFromFileTTF(fallback, size, &merge,
+          ImGui::GetIO().Fonts->GetGlyphRangesChineseFull());
+      break;
+    }
+    app.richFontCache[key] = loaded;
+  }
+  return loaded;
+}
+
+void drawRichNodeInline(App& app, const RichNode& node, float scale) {
+  const std::string kind = node.kind;
+  if (kind == "text") {
+    if (!node.text.empty()) ImGui::TextUnformatted(node.text.c_str());
     return;
   }
+  if (kind == "break") { ImGui::NewLine(); return; }
+  if (kind == "raw") {
+    ImGui::TextUnformatted(node.text.empty() ? node.raw.c_str() : node.text.c_str());
+    return;
+  }
+  if (kind == "word" || kind == "ref") {
+    const VocabEntry* entry = app.vocabulary ? app.vocabByTokenCode(node.code) : nullptr;
+    if (!entry) {
+      ImGui::TextUnformatted(node.raw.c_str());
+    } else if (entry->type == "image") {
+      SDL_Texture* texture = textureForImage(
+          app.renderer, app.currentProjectDirectory() / pathFromUtf8(entry->image),
+          app.imageTextures);
+      if (!texture) ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔手写文字图片缺失〕");
+      else {
+        const float h = 24.0f * scale;
+        const float w = std::max(h, h * static_cast<float>(std::max(1, entry->imageWidth)) /
+                                        static_cast<float>(std::max(1, entry->imageHeight)));
+        ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2(w, h));
+      }
+    } else {
+      ImGui::TextUnformatted(displayName(*entry, app.vocabulary->entries).c_str());
+    }
+    return;
+  }
+  if (kind == "wordaudio" || kind == "audio") {
+    const VocabEntry* entry = kind == "wordaudio" && app.vocabulary
+        ? app.vocabByTokenCode(node.code) : nullptr;
+    std::string relative;
+    std::string label = node.code;
+    long long start = 0;
+    long long duration = 0;
+    if (entry) {
+      relative = entry->audio;
+      label = displayName(*entry, app.vocabulary->entries);
+      start = static_cast<long long>(entry->audioStart);
+      duration = static_cast<long long>(entry->audioDuration);
+    } else if (kind == "audio") {
+      app.ensureAudioLoaded();
+      const AudioEntry* found = nullptr;
+      if (app.audioStore) {
+        for (const auto& audio : app.audioStore->audios)
+          if (!audio.code.empty() && (audio.code == node.code)) found = &audio;
+      }
+      if (!found && !app.courseId.empty()) {
+        app.ensureCourseAudioLoaded();
+        if (app.courseAudioStore) {
+          for (const auto& audio : app.courseAudioStore->audios)
+            if (!audio.code.empty() && (audio.code == node.code)) found = &audio;
+        }
+      }
+      if (found) {
+        relative = found->file;
+        label = found->name.empty() ? found->code : found->name;
+        duration = found->duration;
+      }
+    }
+    if (relative.empty()) {
+      ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔音频缺失：%s〕", label.c_str());
+    } else {
+      ImGui::PushID(static_cast<int>(std::hash<std::string>{}(node.raw)));
+      if (ImGui::SmallButton(("▶ " + label).c_str())) {
+        app.playAudioFile(relative, static_cast<int>(start),
+                          static_cast<int>(start + duration));
+      }
+      ImGui::PopID();
+      const bool playing = app.audioPlaying && app.playingAudioFile == relative;
+      float fraction = 0.0f;
+      if (playing && app.audioPlayDuration > 0.0) {
+        fraction = static_cast<float>((ImGui::GetTime() - app.audioPlayStart) /
+                                      app.audioPlayDuration);
+        fraction = std::max(0.0f, std::min(1.0f, fraction));
+      }
+      ImGui::SameLine(0, 6);
+      ImGui::ProgressBar(fraction, ImVec2(120, 8), "");
+      ImGui::SameLine(0, 6);
+      if (duration > 0) ImGui::TextDisabled("%.1fs", duration / 1000.0);
+    }
+    return;
+  }
+  if (kind == "image") {
+    app.ensureImagesLoaded();
+    const ImageEntry* found = nullptr;
+    if (app.imageStore) {
+      for (const auto& image : app.imageStore->images)
+        if (!image.code.empty() && (image.code == node.code))
+          found = &image;
+    }
+    if (!found && !app.courseId.empty()) {
+      app.ensureCourseImagesLoaded();
+      if (app.courseImageStore) {
+        for (const auto& image : app.courseImageStore->images)
+          if (!image.code.empty() && (image.code == node.code))
+            found = &image;
+      }
+    }
+    if (!found) {
+      ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔图片缺失：%s〕", node.code.c_str());
+    } else {
+      SDL_Texture* texture = textureForImage(
+          app.renderer, app.currentProjectDirectory() / pathFromUtf8(found->file),
+          app.imageTextures);
+      if (!texture) ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔图片缺失：%s〕", found->code.c_str());
+      else {
+        const float h = 26.0f * scale;
+        const float w = std::max(h, h * static_cast<float>(std::max(1, found->width)) /
+                                        static_cast<float>(std::max(1, found->height)));
+        ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2(w, h));
+      }
+    }
+    return;
+  }
+  if (kind == "style") {
+    const std::string name = node.name;
+    if (name == "color" && !node.color.empty()) {
+      unsigned long rgb = std::strtoul(node.color.c_str(), nullptr, 16);
+      const ImU32 value = node.color.size() == 8
+          ? IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, (rgb >> 24) & 255)
+          : IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255);
+      ImGui::PushStyleColor(ImGuiCol_Text, value);
+      drawRichInline(app, node.children, scale);
+      ImGui::PopStyleColor();
+    } else if (name == "size") {
+      const float size = std::max(10.0f, ImGui::GetFontSize() *
+          std::max(0.2f, std::min(5.0f, node.number)));
+      ImGui::PushFont(nullptr, size);
+      drawRichInline(app, node.children, scale);
+      ImGui::PopFont();
+    } else if (name == "title") {
+      const int level = std::max(1, std::min(6, static_cast<int>(node.number)));
+      const float size = ImGui::GetFontSize() *
+          (level == 1 ? 1.6f : level == 2 ? 1.45f : level == 3 ? 1.28f : 1.15f);
+      ImGui::PushFont(nullptr, size);
+      drawRichInline(app, node.children, scale);
+      ImGui::PopFont();
+    } else if (name == "strong" || name == "b") {
+      const float size = ImGui::GetFontSize();
+      if (app.richBoldFont) ImGui::PushFont(app.richBoldFont, size);
+      else ImGui::PushFont(nullptr, size * 1.04f);
+      drawRichInline(app, node.children, scale);
+      ImGui::PopFont();
+    } else if (name == "i") {
+      const float size = ImGui::GetFontSize();
+      if (app.richItalicFont) ImGui::PushFont(app.richItalicFont, size);
+      drawRichInline(app, node.children, scale);
+      if (app.richItalicFont) ImGui::PopFont();
+    } else if (name == "font") {
+      const float size = ImGui::GetFontSize();
+      ImFont* font = richFontFor(app, node.code, size);
+      if (font) ImGui::PushFont(font, size);
+      drawRichInline(app, node.children, scale);
+      if (font) ImGui::PopFont();
+    } else if (name == "underline") {
+      const ImVec2 begin = ImGui::GetCursorScreenPos();
+      drawRichInline(app, node.children, scale);
+      const ImVec2 end = ImGui::GetItemRectMax();
+      unsigned long rgb = std::strtoul(node.color.c_str(), nullptr, 16);
+      const ImU32 color = node.color.size() == 8
+          ? IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, (rgb >> 24) & 255)
+          : IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255);
+      ImGui::GetWindowDrawList()->AddLine(ImVec2(begin.x, end.y + 2),
+          ImVec2(end.x, end.y + 2), color, 1.5f);
+    } else {
+      drawRichInline(app, node.children, scale);
+    }
+    return;
+  }
+  if (kind == "block") {
+    unsigned long borderValue = std::strtoul(node.color.c_str(), nullptr, 16);
+    unsigned long fillValue = std::strtoul(node.secondColor.c_str(), nullptr, 16);
+    const ImU32 border = IM_COL32((borderValue >> 16) & 255, (borderValue >> 8) & 255,
+                                  borderValue & 255, 255);
+    const ImU32 fill = IM_COL32((fillValue >> 16) & 255, (fillValue >> 8) & 255,
+                                fillValue & 255, 255);
+    const float thickness = std::max(1.0f, node.number);
+    auto plainText = [&](auto&& self, const RichNode& current) -> std::string {
+      if (current.kind == "text") return current.text;
+      std::string value;
+      for (const auto& child : current.children) value += self(self, child);
+      return value;
+    };
+    const float textWidth = ImGui::CalcTextSize(
+        plainText(plainText, node).c_str()).x + 30.0f;
+    const float childWidth = std::min(textWidth, ImGui::GetContentRegionAvail().x);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, fill);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, thickness);
+    ImGui::BeginChild(("##rich_block_" + std::to_string(
+        static_cast<int>(std::hash<std::string>{}(node.raw)))).c_str(),
+        ImVec2(childWidth, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 6);
+    if (node.children.empty()) ImGui::TextUnformatted(node.raw.c_str());
+    else drawRichInline(app, node.children, scale);
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRect(min, max, border, 5.0f, 0, thickness);
+    return;
+  }
+  if (kind == "table") {
+    const std::size_t rows = node.table.size();
+    std::size_t columns = 1;
+    for (const auto& row : node.table) columns = std::max(columns, row.size());
+    ImGui::NewLine();
+    if (ImGui::BeginTable(("##rich_table_" + std::to_string(
+            static_cast<int>(std::hash<std::string>{}(node.raw)))).c_str(),
+            static_cast<int>(columns), ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+      for (const auto& row : node.table) {
+        ImGui::TableNextRow();
+        for (const auto& cell : row) {
+          ImGui::TableNextColumn();
+          drawRichInline(app, cell, scale);
+        }
+      }
+      ImGui::EndTable();
+    }
+    ImGui::NewLine();
+    return;
+  }
+  ImGui::TextUnformatted(node.raw.c_str());
+}
+
+void drawRichInline(App& app, const std::vector<RichNode>& nodes, float scale) {
+  bool lineStart = true;
+  for (const auto& node : nodes) {
+    if (node.kind == "break") {
+      ImGui::NewLine();
+      lineStart = true;
+      continue;
+    }
+    if (!lineStart) ImGui::SameLine(0, 0);
+    drawRichNodeInline(app, node, scale);
+    lineStart = false;
+  }
+}
+
+void drawRichText(App& app, const std::string& source, float scale) {
+  const auto nodes = parseRichText(source);
+  bool lineStart = true;
+  for (const auto& node : nodes) {
+    if (node.kind == "break") {
+      ImGui::NewLine();
+      lineStart = true;
+      continue;
+    }
+    if (!lineStart) ImGui::SameLine(0, 0);
+    drawRichNodeInline(app, node, scale);
+    lineStart = false;
+  }
+  if (!lineStart) ImGui::NewLine();
+}
+
+void drawCardSentenceContent(App& app, const Question& question) {
+  if (question.segments.empty()) {
+    if (!question.sentence.empty()) drawRichText(app, question.sentence);
+    return;
+  }
+  std::string source;
   for (const auto& segment : question.segments) {
     if (segment.kind == "word") {
-      const VocabEntry* entry = app.vocabulary ? app.vocabulary->find(segment.vocabId) : nullptr;
-      if (!entry) {
-        ImGui::TextUnformatted("〔词汇已删除〕");
-      } else if (entry->type == "image") {
-        SDL_Texture* texture = textureForImage(
-            app.renderer, app.currentProjectDirectory() / pathFromUtf8(entry->image),
-            app.imageTextures);
-        if (!texture) {
-          ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔手写文字图片缺失〕");
-        } else {
-          const float h = 24.0f;
-          const float w = std::max(h, h * static_cast<float>(std::max(1, entry->imageWidth)) /
-                                          static_cast<float>(std::max(1, entry->imageHeight)));
-          ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2(w, h));
+      std::string code = segment.vocabId;
+      if (app.vocabulary) {
+        for (const auto& entry : app.vocabulary->entries) {
+          if (entry.id != segment.vocabId) continue;
+          if (!entry.codes.empty()) code = trimCopy(entry.codes.front());
+          break;
         }
-      } else {
-        ImGui::TextUnformatted(displayName(*entry, app.vocabulary->entries).c_str());
       }
-      ImGui::SameLine(0.0f, 4.0f);
+      source += "#<" + code + ">";
     } else {
-      ImGui::TextUnformatted(segment.text.c_str());
-      ImGui::SameLine(0.0f, 0.0f);
+      source += segment.text;
     }
   }
-  ImGui::NewLine();
+  drawRichText(app, source);
 }
 
 void renderLearning(App& app) {
@@ -7034,17 +7560,17 @@ void renderLearning(App& app) {
       ImGui::PopFont();
     }
     if (!question->card.pron.empty()) ImGui::TextDisabled("/%s/", question->card.pron.c_str());
-    ImGui::TextWrapped("%s", question->card.def.c_str());
-    if (!question->card.detail.empty()) ImGui::TextWrapped("%s", question->card.detail.c_str());
+    drawRichText(app, question->card.def);
+    if (!question->card.detail.empty()) drawRichText(app, question->card.detail);
     if (!question->segments.empty() || !question->sentence.empty()) {
       ImGui::TextDisabled("例句");
       drawCardSentenceContent(app, *question);
     }
     for (const auto& ex : question->card.examples) {
-      ImGui::TextUnformatted(ex.l.c_str());
+      drawRichText(app, ex.l);
       if (!ex.z.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.48f, 0.55f, 1));
-        ImGui::TextUnformatted(ex.z.c_str());
+        drawRichText(app, ex.z);
         ImGui::PopStyleColor();
       }
     }
@@ -7985,6 +8511,7 @@ void renderFrame(App& app) {
     case App::Screen::QuestionEditor: renderQuestionEditor(app); break;
     case App::Screen::Learning: renderLearning(app); break;
     case App::Screen::VocabHints: renderCourseVocabHints(app); break;
+    case App::Screen::Help: renderHelp(app); break;
   }
   ImGui::EndGroup();
   ImGui::EndChild();
@@ -10627,12 +11154,26 @@ void renderFonts(App& app) {
   auto fontRow = [&](const std::string& id, const std::string& name, const std::string& meta) {
     ImGui::PushID(id.empty() ? "system" : id.c_str());
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyle().Colors[ImGuiCol_ChildBg]);
-    ImGui::BeginChild("##font_row", ImVec2(0, 82), ImGuiChildFlags_Borders,
+    ImGui::BeginChild("##font_row", ImVec2(0, 112), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar);
     ImGui::SetCursorPos(ImVec2(12, 10));
     ImGui::TextUnformatted(name.c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("%s", meta.c_str());
+    if (!id.empty() && app.fonts) {
+      char codeBuf[256];
+      std::snprintf(codeBuf, sizeof(codeBuf), "%s",
+                    app.fonts->find(id) ? app.fonts->find(id)->code.c_str() : "");
+      ImGui::SetCursorPosX(12);
+      ImGui::SetNextItemWidth(220);
+      ImGui::InputTextWithHint("##font_code", "字体编码（可留空）", codeBuf,
+                               sizeof(codeBuf));
+      if (ImGui::IsItemDeactivatedAfterEdit()) {
+        if (!app.fonts->setCode(id, codeBuf)) app.showToast("字体编码重复或保存失败");
+      }
+      ImGui::SameLine();
+      ImGui::TextDisabled("编码用于 #<font#编码#文本#>");
+    }
     ImGui::SetCursorPos(ImVec2(12, 42));
     if (!id.empty() && app.fonts && app.fonts->active == id &&
         app.fonts->activeFileValid()) {
@@ -10656,7 +11197,8 @@ void renderFonts(App& app) {
   fontRow("", "系统默认", "不应用项目字体");
   if (app.fonts) {
     for (const auto& font : app.fonts->fonts) {
-      std::string meta = font.file;
+      std::string meta = (font.code.empty() ? "编码：未设置" : "编码：" + font.code)
+          + " · " + font.file;
       std::error_code ec;
       fs::path path = app.fonts->fontPath(font);
       if (fs::exists(path)) meta += " · " + std::to_string(fs::file_size(path, ec)) + " bytes";

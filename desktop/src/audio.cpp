@@ -276,7 +276,13 @@ AudioEntry* AudioStore::registerFile(const fs::path& file) {
 bool AudioStore::setCode(const std::string& id, const std::string& code) {
   AudioEntry* entry = find(id);
   if (!entry) return false;
-  entry->code = trim(code);
+  const std::string value = trim(code);
+  if (value.find('#') != std::string::npos || value.find('<') != std::string::npos ||
+      value.find('>') != std::string::npos) return false;
+  for (const auto& other : audios) {
+    if (other.id != id && !value.empty() && trim(other.code) == value) return false;
+  }
+  entry->code = value;
   if (!save()) {
     load();
     return false;

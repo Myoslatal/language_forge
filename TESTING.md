@@ -146,6 +146,90 @@ The topbar itself can still be clipped when a bottom field needs a larger shift,
 field and the top fields remain in the visible area; top-field focus leaves the page at zero
 translation. Desktop has no soft keyboard.
 
+### Rich-text format tags, multiline editors, resource codes and help (2026-11-29, task-89)
+
+- Added the shared #<...> rich-text parser/renderer on both platforms. It supports word,
+  wordaudio, audio, img, color, size, font, table, strong/b, i, title, block, underline,
+  endl and l/r/s, including nested tags, key<value> table rows, color values without a
+  leading #, unknown/incomplete fallback and multiline source. Plain #<code> remains a
+  vocabulary reference. See [TAGS.md](TAGS.md).
+- Android LearningActivity now renders rich card sentences, card text/examples, prompts,
+  explanations and choice options; desktop card learning and editor preview use the same
+  renderer. Images/audio/fonts resolve by resource code (project first, then current course).
+- Question editors now expose 编辑 / 文本效果预览 tabs. Android preview gathers the current
+  EditText fields into a rich preview dialog; desktop preview renders the live question buffers.
+  Question text fields are multiline: Android EditTexts are configured with wrapping and auto
+  height, desktop uses auto-sized ImGui multiline fields and the token editor uses multiline
+  input with horizontal scrolling disabled.
+- Fonts are project-level and now carry editable codes (Android fonts.json/Forge UI; desktop
+  fonts.json/Forge UI). Project/course images and audios already had code fields; their store
+  validation now rejects #, <, > and duplicate codes. Resource codes are used by img/audio/font
+  tags and are included in project archives.
+- Added a main help button (Android top bar “?” and overflow item; desktop home Help button)
+  with a help home and a dedicated format-tag page, both rendered by the new renderer.
+
+Verified (final clean binaries):
+- Android format-tag help with word/image/Unicode/combination/font/table/block/unknown/escape
+  examples: /tmp/task89-final-a-help.png.
+- Android card editor with a long multiline token sentence and rich token preview:
+  /tmp/t89-a-card-editor.png; edit/preview tabs and preview dialog:
+  /tmp/t89-a-preview-dialog.png; rich card learning:
+  /tmp/task89-a-card-learning-rich.png (copied from /tmp/t89-a-learn-list.png).
+- Desktop format-tag help with colored underline, images, video/audio codes and table:
+  /tmp/task89-final3-d-help.png; desktop editor preview: /tmp/t89-d-preview.png; rich card
+  learning: /tmp/t89-d-learning2.png.
+- Android project font code shown in the font manager: /tmp/task89-a-fonts.png.
+- Test fixture (not in repo): /tmp/t89-fixture/RichTagTest. It contains vocabulary codes aaa/u12/combo/imgword,
+  image code pimg, audio code paud and font code pfont, and JSON for both cards/choice.
+- Android clean debug build /tmp/task89-aclean-final3.log (installed, no FATAL); desktop clean
+  build /tmp/task89-dbuild-final4.log; smoke x2 PASS /tmp/task89-smoke-f5.log,
+  /tmp/task89-smoke-f6.log (question=true, learning=true; lexicon fixture regenerated under /tmp).
+- HTML SHA-256 unchanged: 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd.
+  No course data added to the repository; no commit/push.
+
+These task-89 visual boundaries were superseded by task-90 below (real bold/italic/project
+fonts, true block fill/border/thickness, live audio progress and true tables). Unknown/incomplete
+tags still render raw by design.
+
+### Rich-text visual completion: live audio, true tables/blocks, fonts, bold/italic (2026-11-30, task-90)
+
+- audio/wordaudio now expose a real play button plus a live progress bar and elapsed/total
+  text. Android uses a MediaPlayer-backed control with a Handler ticker; desktop uses the
+  shared playback clock and an ImGui ProgressBar. Completion resets the control.
+- Android tables are real TableLayout instances with bordered cells; each cell is rendered
+  recursively, so nested tags in cells work. Desktop keeps the true ImGui table and now
+  parses nested tags at the start of a cell (cell separator # followed by a nested tag).
+  Block nodes use the real border color, fill color and thickness: Android uses a
+  GradientDrawable stroke/fill; desktop uses a bordered auto-height child with explicit fill
+  and border colors.
+- desktop strong/b uses a real CJK bold ImFont, i uses a real italic ImFont with a CJK
+  fallback merge. font#code loads the project font file at runtime, uses it for its glyphs
+  and merges a CJK fallback so missing glyphs stay readable. Android keeps TypefaceSpan.
+- Every question-editor text field is multiline/wrapping (Android recursive configuration
+  also applied to dynamically added match/card/dialog/answer rows; desktop editor
+  InputText calls are replaced with auto-height multiline fields).
+- Token color preview now underlines every color parameter: color/underline, and both block
+  border/fill hex values; Android uses colored ForegroundColorSpan+UnderlineSpan, desktop
+  draws colored underlines under all matching hex spans in the multiline token editor.
+- TAGS.md documents the nested table-cell form and the new visual behavior.
+
+Evidence:
+- Android true table (3 columns, bordered cells), wordaudio/audio progress bars, project font
+  and block below: /tmp/task90-final-a-help.png; nested cell rendered bold:
+  /tmp/task90-final-a-help.png; block stroke/fill: /tmp/t90-a-block.png; progress bar while
+  playing: /tmp/task90-final-a-audio.png.
+- Android editor token field with colored underlines for color, underline and both block
+  colors: /tmp/t90-a-editor-color.png; edit/preview tabs with block builder:
+  /tmp/t90-a-editor-preview2.png; card learning with true table, block and audio rows:
+  /tmp/t90-a-learning-nav.png.
+- Desktop bold/strong/b and italic/i visibly rendered: /tmp/task90-final-d-bold.png; project font
+  (Adwaita Mono), true table with nested cell, true block border/fill:
+  /tmp/task90-final-d-visual.png; live audio progress: /tmp/task90-final-d-audio2.png.
+- Clean Android build/install: /tmp/task90-aclean.log (no FATAL); clean desktop build:
+  /tmp/task90-dbuild-clean.log; desktop smoke x2 PASS: /tmp/task90-smoke1.log,
+  /tmp/task90-smoke2.log (question=true, learning=true).
+- No changes to HTML; course data remains external in /ai/nortu; no commit/push.
+
 PASS 26 / FAIL 0 / N/A 1 (matrix rows 27).
 
 ### TTS follow-up (2026-11-24)

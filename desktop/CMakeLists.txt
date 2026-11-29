@@ -40,6 +40,7 @@ add_executable(nostongue-forge
   src/resource_scope.cpp
   src/pos.cpp
   src/tts.cpp
+  src/rich_text.cpp
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp
   ${IMGUI_DIR}/imgui_tables.cpp
