@@ -4947,6 +4947,7 @@ void renderHelp(App& app) {
   std::string source;
   source += "#<title#1#富文本效果#>#<endl#>";
   source += "普通文本 + #<color#ff3366#彩色#<size#1.25#缩放#>#> + #<strong#Strong 加粗#> + #<b#Bold 粗体#> + #<i#Italic 斜体#> + #<underline#ff9900#彩色下划线#>#<endl#>";
+  source += "紧邻子标签：#<underline#ff0000##<color#ffff00#aaa>>#<endl#>8 位颜色：#<underline#FF0000FF#八位蓝#>#<endl#>";
   source += "转义：#<l#> 小于、#<r#> 大于、#<s#> 井号；换行用 #<endl#>。#<endl#>";
   const VocabEntry* text = nullptr;
   const VocabEntry* unicode = nullptr;

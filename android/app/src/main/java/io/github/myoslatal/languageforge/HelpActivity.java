@@ -163,7 +163,9 @@ public class HelpActivity extends ForgeActivity {
         source.append("#<title#1#富文本效果#>#<endl#>");
         source.append("普通文本 + #<color#ff3366#彩色#<size#1.25#缩放#>#> + ")
                 .append("#<strong#Strong 加粗#> + #<b#Bold 粗体#> + #<i#Italic 斜体#> + ")
-                .append("#<underline#ff9900#彩色下划线#>#<endl#>");
+                .append("#<underline#ff9900#彩色下划线#>#<endl#>")
+                .append("紧邻子标签：#<underline#ff0000##<color#ffff00#aaa>>#<endl#>")
+                .append("8 位颜色：#<underline#FF0000FF#八位蓝#>#<endl#>");
         source.append("转义：#<l#> 小于、#<r#> 大于、#<s#> 井号；换行用 #<endl#>。#<endl#>");
         VocabularyEntry text = firstVocab(VocabularyEntry.TYPE_TEXT);
         VocabularyEntry unicode = firstVocab(VocabularyEntry.TYPE_UNICODE);

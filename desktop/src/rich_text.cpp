@@ -75,7 +75,10 @@ std::string argText(const std::vector<RichArg>& args, std::size_t index) {
 std::string joinArgs(const std::vector<RichArg>& args, std::size_t start) {
   std::string out;
   for (std::size_t i = start; i < args.size(); ++i) {
-    if (!out.empty()) out += '#';
+    if (args[i].raw.empty()) continue;
+    const bool nestedTag = args[i].raw.front() == '<' &&
+                           args[i].raw.find('#') != std::string::npos;
+    if (!out.empty() || nestedTag) out += '#';
     out += args[i].raw;
   }
   return out;

@@ -26,7 +26,8 @@
 - i：#<i#文本#>，斜体
 - title：#<title#1#标题#>，Markdown 式标题级别 1-6
 - block：#<block#边框色#填充色#2#文本#>，边框/填充块
-- underline：#<underline#颜色#文本#>，彩色下划线
+- underline：#<underline#颜色#文本#>，彩色下划线；颜色可为 6 位或 8 位十六进制。
+  内容可直接接子标签，例如 #<underline#ff0000##<color#ffff00#aaa>>（两层 # 表示参数分隔后立即开始子标签）。
 - endl：#<endl#>，换行
 - l / r / s：#<l#> 等，< / > / # 转义
 

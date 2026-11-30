@@ -230,6 +230,30 @@ Evidence:
   /tmp/task90-smoke2.log (question=true, learning=true).
 - No changes to HTML; course data remains external in /ai/nortu; no commit/push.
 
+### Underline color and adjacent nested-tag parsing (2026-12-01, task-91)
+
+- Fixed Android colored underline: TextPaint.underlineColor was ignored by the text stack,
+  so the underline is now painted by a ColoredUnderlineSpan implementing LineBackgroundSpan.
+  It reads its own span range from the Spanned text and uses body-text metrics, so the line
+  has the requested 6/8-digit color and only covers the underlined text (not the full line).
+- Fixed rich-argument reconstruction on both platforms: joinArgs() now skips empty arguments
+  and restores the tag marker when a content argument is a nested tag. Inputs such as
+  #<underline#ff0000##<color#ffff00#aaa>> now parse 'aaa' as yellow nested text with a red
+  underline instead of showing the raw child tag or an extra '#'.
+- Kept existing 6-digit and 8-digit AARRGGBB behavior for color/block/underline. Help pages
+  include orange 6-digit underline, red nested child underline, and blue 8-digit underline.
+
+Evidence:
+- Android: /tmp/task91-final-a-underline.png (orange 6-digit, red nested #<color#ffff00#aaa>,
+  blue FF0000FF 8-digit; Android full build/install clean).
+- Desktop: /tmp/task91-final-d-underline.png (same three cases; parser and underline line in
+  the shared renderer).
+- Clean Android build/install: /tmp/task91-aclean.log (no FATAL); clean desktop Release:
+  /tmp/task91-dbuild-clean.log; desktop smoke x2 PASS: /tmp/task91-smoke1.log,
+  /tmp/task91-smoke2.log.
+- HTML SHA-256 unchanged: 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd.
+  Course data remains external under /ai/nortu; no HTML changes, no commit/push.
+
 PASS 26 / FAIL 0 / N/A 1 (matrix rows 27).
 
 ### TTS follow-up (2026-11-24)

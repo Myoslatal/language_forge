@@ -2,7 +2,9 @@ package io.github.myoslatal.languageforge;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.text.SpannableStringBuilder;
@@ -10,6 +12,7 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.CharacterStyle;
+import android.text.style.LineBackgroundSpan;
 import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.ImageSpan;
@@ -192,8 +195,9 @@ final class RichTextRenderer {
             out.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         } else if ("underline".equals(tag)) {
             int color = parseColor(node.color);
-            out.setSpan(new ColoredUnderlineSpan(color), start, end,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            out.setSpan(new ColoredUnderlineSpan(color,
+                           16f * context.getResources().getDisplayMetrics().scaledDensity),
+                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
 
@@ -357,13 +361,59 @@ final class RichTextRenderer {
         return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
 
-    /** CharacterStyle that keeps underline colored independently of the text color. */
-    private static final class ColoredUnderlineSpan extends CharacterStyle {
+    /**
+     * Draws the underline ourselves so the color is honored by every TextView implementation.
+     * TextPaint.underlineColor is ignored in some Android text stacks, so a LineBackgroundSpan
+     * is the reliable path; text color remains controlled by color/ForegroundColorSpan.
+     */
+    private static final class ColoredUnderlineSpan extends CharacterStyle
+            implements LineBackgroundSpan {
         private final int color;
-        ColoredUnderlineSpan(int color) { this.color = color; }
+        private final float textSizePx;
+        ColoredUnderlineSpan(int color, float textSizePx) {
+            this.color = color;
+            this.textSizePx = textSizePx;
+        }
+
         @Override public void updateDrawState(TextPaint tp) {
-            tp.setUnderlineText(true);
-            if (color != Color.TRANSPARENT) tp.underlineColor = color;
+            // The underline is drawn by drawBackground; do not let the platform draw a
+            // second, text-colored underline.
+        }
+
+        @Override public void drawBackground(Canvas canvas, Paint paint,
+                                             int left, int right, int top, int baseline,
+                                             int bottom, CharSequence text, int start, int end,
+                                             int lineNumber) {
+            if (color == Color.TRANSPARENT) return;
+            // LineBackgroundSpan receives the visual line bounds in start/end. The
+            // span's own range must come from the Spanned text; using the line range
+            // here would underline the entire line.
+            final int lineStart = Math.max(0, Math.min(start, text.length()));
+            final int lineEnd = Math.max(lineStart, Math.min(end, text.length()));
+            int spanStart = lineStart;
+            int spanEnd = lineEnd;
+            if (text instanceof android.text.Spanned) {
+                android.text.Spanned spanned = (android.text.Spanned) text;
+                int ownStart = spanned.getSpanStart(this);
+                int ownEnd = spanned.getSpanEnd(this);
+                if (ownStart >= 0 && ownEnd >= ownStart) {
+                    spanStart = Math.max(lineStart, ownStart);
+                    spanEnd = Math.min(lineEnd, ownEnd);
+                }
+            }
+            if (spanEnd <= spanStart) return;
+            Paint meter = new Paint(paint);
+            meter.setTextSize(textSizePx);
+            float startX = left + meter.measureText(text, lineStart, spanStart);
+            float endX = left + meter.measureText(text, lineStart, spanEnd);
+            if (endX <= startX) return;
+            int previousColor = paint.getColor();
+            Paint.Style previousStyle = paint.getStyle();
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawRect(startX, baseline + 2, endX, baseline + 4, paint);
+            paint.setStyle(previousStyle);
+            paint.setColor(previousColor);
         }
     }
 }

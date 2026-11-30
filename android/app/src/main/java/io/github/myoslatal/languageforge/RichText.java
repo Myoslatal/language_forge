@@ -280,8 +280,11 @@ final class RichText {
     private static String joinArgs(List<Arg> args, int start) {
         StringBuilder out = new StringBuilder();
         for (int i = Math.max(0, start); i < args.size(); i++) {
-            if (out.length() > 0) out.append('#');
-            out.append(args.get(i).raw);
+            String value = args.get(i).raw;
+            if (value == null || value.isEmpty()) continue;
+            boolean nestedTag = value.startsWith("<") && value.indexOf('#') > 0;
+            if (out.length() > 0 || nestedTag) out.append('#');
+            out.append(value);
         }
         return out.toString();
     }
