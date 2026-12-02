@@ -4983,6 +4983,9 @@ void renderHelp(App& app) {
     if (!font->code.empty()) source += "font：" + std::string("#<font#") + font->code + "#Font ABC / 字体示例#>#<endl#>";
   }
   source += "table：#<table#行1<格A#<b#格B粗#>>#行2<格C#格D>>#<endl#>";
+  source += "手写词 wordaudio：#<wordaudio#imgword#>#<endl#>";
+  source += "宽表压力测试（可横向滑动）：#<endl#>";
+  source += "#<table#表头<#<b#粗体#>#<i#斜体#>#<color#ff3366#彩色#>#<font#pfont#字体#>#<img#pimg#>#<audio#paud#>#<underline#ff9900#下划线#>#<wordaudio#imgword#>>#第1行<#<word#aaa#>#<u12#>#<combo#>#<b#B#>#<i#I#>#<color#00aa00#绿#>#<img#pimg#>#<audio#paud#>>#第2行<#<s#转义#>#<l#小于#>#<r#大于#>#<no-such#未知#>#<img#missing#>#<audio#missing#>#<word#missing#>#<font#bad#字体#>>>#<endl#>";
   source += "block：#<block#ff3366#fff3cd#2#边框/填充框#>#<endl#>";
   source += "未知标签安全显示：#<no-such-tag#x#>";
   drawRichText(app, source);
@@ -6535,7 +6538,28 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
     long long duration = 0;
     if (entry) {
       relative = entry->audio;
-      label = displayName(*entry, app.vocabulary->entries);
+      if (entry->type == "image") {
+        app.ensureImagesLoaded();
+        SDL_Texture* texture = nullptr;
+        if (!entry->image.empty()) {
+          texture = textureForImage(app.renderer,
+              app.currentProjectDirectory() / pathFromUtf8(entry->image),
+              app.imageTextures);
+        }
+        if (texture) {
+          const float h = 26.0f * scale;
+          const float w = std::max(h, h * static_cast<float>(std::max(1, entry->imageWidth)) /
+                                          static_cast<float>(std::max(1, entry->imageHeight)));
+          ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2(w, h));
+          ImGui::SameLine(0, 6);
+        } else {
+          ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔手写图缺失〕");
+          ImGui::SameLine(0, 6);
+        }
+        label = entry->codes.empty() ? "发音" : entry->codes.front();
+      } else {
+        label = displayName(*entry, app.vocabulary->entries);
+      }
       start = static_cast<long long>(entry->audioStart);
       duration = static_cast<long long>(entry->audioDuration);
     } else if (kind == "audio") {
@@ -6706,18 +6730,35 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
     std::size_t columns = 1;
     for (const auto& row : node.table) columns = std::max(columns, row.size());
     ImGui::NewLine();
-    if (ImGui::BeginTable(("##rich_table_" + std::to_string(
-            static_cast<int>(std::hash<std::string>{}(node.raw)))).c_str(),
-            static_cast<int>(columns), ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-      for (const auto& row : node.table) {
-        ImGui::TableNextRow();
-        for (const auto& cell : row) {
-          ImGui::TableNextColumn();
-          drawRichInline(app, cell, scale);
+    const int tableId = static_cast<int>(std::hash<std::string>{}(node.raw));
+    const float cellWidth = 160.0f;
+    const float tableWidth = cellWidth * static_cast<float>(columns);
+    const float childHeight = ImGui::GetTextLineHeightWithSpacing() *
+        static_cast<float>(rows + 1) + 28.0f;
+    if (ImGui::BeginChild(("##rich_table_scroll_" + std::to_string(tableId)).c_str(),
+                          ImVec2(0, childHeight), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_HorizontalScrollbar |
+                              ImGuiWindowFlags_AlwaysHorizontalScrollbar)) {
+      if (ImGui::BeginTable(("##rich_table_" + std::to_string(tableId)).c_str(),
+              static_cast<int>(columns),
+              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                  ImGuiTableFlags_SizingFixedFit,
+              ImVec2(tableWidth, 0), 0)) {
+        for (int columnIndex = 0; columnIndex < static_cast<int>(columns); ++columnIndex) {
+          ImGui::TableSetupColumn(("##cell" + std::to_string(columnIndex)).c_str(),
+                                  ImGuiTableColumnFlags_WidthFixed, cellWidth);
         }
+        for (const auto& row : node.table) {
+          ImGui::TableNextRow();
+          for (const auto& cell : row) {
+            ImGui::TableNextColumn();
+            drawRichInline(app, cell, scale);
+          }
+        }
+        ImGui::EndTable();
       }
-      ImGui::EndTable();
     }
+    ImGui::EndChild();
     ImGui::NewLine();
     return;
   }

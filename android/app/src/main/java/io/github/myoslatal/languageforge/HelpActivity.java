@@ -187,6 +187,9 @@ public class HelpActivity extends ForgeActivity {
             }
         }
         source.append("table：#<table#行1<格A#<b#格B粗#>>#行2<格C#格D>>#<endl#>");
+        source.append("手写词 wordaudio：#<wordaudio#imgword#>#<endl#>");
+        source.append("宽表压力测试（可横向滑动）：#<endl#>");
+        source.append("#<table#表头<#<b#粗体#>#<i#斜体#>#<color#ff3366#彩色#>#<font#pfont#字体#>#<img#pimg#>#<audio#paud#>#<underline#ff9900#下划线#>#<wordaudio#imgword#>>#第1行<#<word#aaa#>#<u12#>#<combo#>#<b#B#>#<i#I#>#<color#00aa00#绿#>#<img#pimg#>#<audio#paud#>>#第2行<#<s#转义#>#<l#小于#>#<r#大于#>#<no-such#未知#>#<img#missing#>#<audio#missing#>#<word#missing#>#<font#bad#字体#>>>#<endl#>");
         source.append("block：#<block#ff3366#fff3cd#2#边框/填充框#>#<endl#>");
         source.append("未知标签安全显示：#<no-such-tag#x#>");
         return source.toString();

@@ -15,13 +15,13 @@
 ## 支持的函数
 
 - word：#<word#编码#>，词汇引用；图片词显示图片
-- wordaudio：#<wordaudio#编码#>，词汇示例音频按钮和时长
+- wordaudio：#<wordaudio#编码#>，词汇示例音频按钮和时长；手写图片词条显示图片和播放/进度，不显示释义
 - audio：#<audio#资源编码#>，项目或当前课程音频
 - img：#<img#资源编码#>，项目或当前课程图片
 - color：#<color#RRGGBB#文本#>，彩色文本，支持嵌套
 - size：#<size#1.2#文本#>，相对字号
 - font：#<font#字体编码#文本#>，项目级字体
-- table：#<table#行1<格A#格B>#行2<格C#格D>>，二层行/列表格
+- table：#<table#行1<格A#格B>#行2<格C#格D>>，二层行/列表格；超宽表格 Android 用 HorizontalScrollView、桌面用带水平滚动条的子窗口横向查看
 - strong / b：#<strong#文本#> / #<b#文本#>，加粗
 - i：#<i#文本#>，斜体
 - title：#<title#1#标题#>，Markdown 式标题级别 1-6
@@ -55,5 +55,6 @@
 
 - 原始字符串仍保存在现有 structure.json 字段中；token 字段会把富文本标签作为文本片段保留，保存/读取不会丢掉标签。
 - .conlang 项目归档沿用现有 JSON；字体编码新增在项目 fonts.json，旧归档没有该字段时默认为空。
-- 桌面端字体、粗体/斜体的字体回退受系统字体限制，使用同等语义的画笔样式和可用字体近似；Android 使用系统 Span/Typeface。
+- 桌面端加载真实粗体/斜体字体和项目字体文件；项目字体缺少字形时自动合并 CJK 回退字体。Android 使用系统 Span/Typeface。
+- table 的 Android TableLayout 单元格和桌面 ImGui 单元格都递归渲染，支持嵌套标签、图片、音频、字体；超宽表格可横向滚动。
 - 图片/音频/字体缺失时显示明确占位，不把释义当图片文字。

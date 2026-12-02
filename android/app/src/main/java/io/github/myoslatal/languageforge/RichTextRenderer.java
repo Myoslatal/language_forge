@@ -108,8 +108,15 @@ final class RichTextRenderer {
                 if (entry == null) {
                     out.append("〔词汇缺失：" + node.code + "〕");
                 } else {
-                    appendAudio(out, entry.audio, 0, entry.audioDuration,
-                            "🔊 " + vocabulary.displayName(entry), entry.audio.isEmpty());
+                    if (VocabularyEntry.TYPE_IMAGE.equals(entry.type)) {
+                        appendWord(out, entry);
+                        out.append(" ");
+                        appendAudio(out, entry.audio, 0, entry.audioDuration,
+                                "🔊 发音", entry.audio.isEmpty());
+                    } else {
+                        appendAudio(out, entry.audio, 0, entry.audioDuration,
+                                "🔊 " + vocabulary.displayName(entry), entry.audio.isEmpty());
+                    }
                 }
                 return;
             }

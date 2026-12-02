@@ -1,6 +1,7 @@
 package io.github.myoslatal.languageforge;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -11,6 +12,8 @@ import android.text.method.LinkMovementMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TableLayout;
@@ -115,7 +118,7 @@ final class RichTextBlockBuilder {
 
     private void appendTable(RichText.Node node, LinearLayout host) {
         TableLayout table = new TableLayout(context);
-        table.setStretchAllColumns(true);
+        table.setStretchAllColumns(false);
         table.setShrinkAllColumns(false);
         GradientDrawable tableBg = new GradientDrawable();
         tableBg.setColor(0x00000000);
@@ -137,19 +140,26 @@ final class RichTextBlockBuilder {
                 cellBg.setColor(context.getColor(R.color.forge_panel));
                 cellBg.setStroke(dp(1), context.getColor(R.color.forge_line));
                 cell.setBackground(cellBg);
+                cell.setMinimumWidth(dp(110));
                 renderNodes(cellNodes, cell);
                 TableRow.LayoutParams lp = new TableRow.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 tableRow.addView(cell, lp);
             }
             table.addView(tableRow, new TableLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+        HorizontalScrollView scroller = new HorizontalScrollView(context);
+        scroller.setFillViewport(false);
+        scroller.setHorizontalScrollBarEnabled(true);
+        scroller.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroller.addView(table, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(4);
         lp.bottomMargin = dp(4);
-        host.addView(table, lp);
+        host.addView(scroller, lp);
     }
 
     private void appendAudio(RichText.Node node, LinearLayout host) {
@@ -157,16 +167,24 @@ final class RichTextBlockBuilder {
         String label = node.code;
         long start = 0;
         long duration = 0;
+        boolean imageWord = false;
+        Bitmap imageBitmap = null;
         if ("wordaudio".equals(node.kind)) {
             VocabularyEntry entry = findVocab(node.code);
             if (entry == null) {
                 host.addView(placeholder("〔词汇缺失：" + node.code + "〕"));
                 return;
             }
+            imageWord = VocabularyEntry.TYPE_IMAGE.equals(entry.type);
             relative = entry.audio;
-            label = vocabulary.displayName(entry);
             start = entry.audioStart;
             duration = entry.audioDuration;
+            if (imageWord) {
+                label = "发音";
+                imageBitmap = MediaFiles.loadProjectImage(projectDirectory, entry.image);
+            } else {
+                label = vocabulary.displayName(entry);
+            }
         } else {
             ProjectAudio audio = findAudio(node.code);
             if (audio == null) {
@@ -177,12 +195,31 @@ final class RichTextBlockBuilder {
             label = audio.name.isEmpty() ? audio.code : audio.name;
             duration = audio.duration;
         }
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        if (imageWord) {
+            if (imageBitmap != null) {
+                ImageView image = new ImageView(context);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                int height = dp(38);
+                int width = Math.max(dp(32), imageBitmap.getWidth() * height
+                        / Math.max(1, imageBitmap.getHeight()));
+                row.addView(image, new LinearLayout.LayoutParams(width, height));
+                image.setImageBitmap(imageBitmap);
+            } else {
+                row.addView(placeholder("〔手写图缺失〕"));
+            }
+            row.addView(new View(context), new LinearLayout.LayoutParams(dp(6), 1));
+        }
         File file = MediaFiles.resolveProjectFile(projectDirectory, relative);
         if (file == null || !file.isFile()) {
-            host.addView(placeholder("〔音频缺失：" + label + "〕"));
+            row.addView(placeholder("〔音频缺失：" + label + "〕"));
+            host.addView(row);
             return;
         }
-        host.addView(new RichAudioControl(label, file, start, duration));
+        row.addView(new RichAudioControl(label, file, start, duration));
+        host.addView(row);
     }
 
     private TextView placeholder(String text) {

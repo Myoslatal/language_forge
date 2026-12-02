@@ -254,6 +254,39 @@ Evidence:
 - HTML SHA-256 unchanged: 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd.
   Course data remains external under /ai/nortu; no HTML changes, no commit/push.
 
+### Handwritten wordaudio and wide-table stress (2026-12-02, task-92)
+
+- wordaudio on a handwritten-image vocabulary entry now renders the handwriting image
+  (not meanings) followed by the play button and live progress bar. Android has separate
+  inline-renderer and block-view implementations; desktop draws the image texture and the
+  shared audio control. Audio/wordaudio progress remains live on both platforms.
+- Android tables now use TableLayout inside a HorizontalScrollView. Cells have natural
+  widths/minimum widths, nested tags are rendered recursively, and a wide table can be
+  swiped horizontally without breaking the page's vertical ScrollView.
+- Desktop tables are wrapped in a bounded child with a real horizontal scrollbar.
+  Columns use fixed widths; Shift+wheel or dragging the scrollbar reveals the right columns.
+- Added a 9-column x 3-row stress table to the format-tag help page and a matching
+  /tmp/t92-fixture/TableStress project. It contains bold, italic, color, font, image,
+  audio, underline, wordaudio-image, word, unicode/combo, escape, unknown, missing-image,
+  missing-audio and missing-word cells.
+- Added a dedicated 手写词 wordaudio line to the help page for easy image+progress
+  verification.
+
+Evidence:
+- Android handwritten wordaudio image + live progress and horizontally scrollable 9-column
+  table: /tmp/task92-final-a-wordaudio.png; table scrolled right:
+  /tmp/task92-final-a-table-right2.png.
+- Desktop handwritten wordaudio image + live progress, 9-column table with visible
+  horizontal scrollbar: /tmp/task92-final-d-wordaudio.png; table scrolled right:
+  /tmp/t92-d-table6.png.
+- Complex fixture: /tmp/t92-fixture/TableStress (project.json, structure.json,
+  vocabulary.json with image word audio, images/fonts/audio resources).
+- Clean Android build/install: /tmp/task92-aclean.log; clean desktop Release:
+  /tmp/task92-dbuild-clean.log; desktop smoke x2 PASS: /tmp/task92-smoke1.log,
+  /tmp/task92-smoke2.log.
+- HTML SHA-256 unchanged: 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd.
+  Course data remains external under /ai/nortu; no HTML changes, no commit/push.
+
 PASS 26 / FAIL 0 / N/A 1 (matrix rows 27).
 
 ### TTS follow-up (2026-11-24)
