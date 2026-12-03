@@ -91,7 +91,11 @@ final class RichTextRenderer {
             case "ref": {
                 VocabularyEntry entry = findVocab(node.code);
                 if (entry == null) {
-                    out.append(node.raw);
+                    // #<te> is the built-in gender-neutral "ta" fallback; a real
+                    // vocabulary entry with code te always wins so conlang words are
+                    // never replaced by a Chinese gloss.
+                    out.append("te".equalsIgnoreCase(node.code == null ? "" : node.code.trim())
+                            ? "他/她" : node.raw);
                 } else {
                     appendWord(out, entry);
                 }
@@ -110,7 +114,7 @@ final class RichTextRenderer {
                 } else {
                     if (VocabularyEntry.TYPE_IMAGE.equals(entry.type)) {
                         appendWord(out, entry);
-                        out.append(" ");
+                        out.append('\u2009');
                         appendAudio(out, entry.audio, 0, entry.audioDuration,
                                 "🔊 发音", entry.audio.isEmpty());
                     } else {
@@ -159,7 +163,7 @@ final class RichTextRenderer {
             if (bitmap == null) {
                 out.append("〔手写文字图片缺失〕");
             } else {
-                appendBitmap(out, bitmap, 1.7f);
+                appendBitmap(out, bitmap, 1.15f);
             }
         } else {
             out.append(vocabulary.displayName(entry));
@@ -202,8 +206,7 @@ final class RichTextRenderer {
             out.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         } else if ("underline".equals(tag)) {
             int color = parseColor(node.color);
-            out.setSpan(new ColoredUnderlineSpan(color,
-                           16f * context.getResources().getDisplayMetrics().scaledDensity),
+            out.setSpan(new ColoredUnderlineSpan(color, start, end),
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
@@ -248,12 +251,12 @@ final class RichTextRenderer {
     private void appendImage(SpannableStringBuilder out, String relativePath, String label) {
         Bitmap bitmap = MediaFiles.loadProjectImage(projectDirectory, relativePath);
         if (bitmap == null) out.append("〔图片缺失：" + label + "〕");
-        else appendBitmap(out, bitmap, 1.5f);
+        else appendBitmap(out, bitmap, 1.1f);
     }
 
     private void appendBitmap(SpannableStringBuilder out, Bitmap bitmap, float scale) {
         float density = context.getResources().getDisplayMetrics().density;
-        int height = Math.max((int) (16 * density * scale), (int) (16 * density));
+        int height = Math.max((int) (14 * density * scale), (int) (14 * density));
         int width = Math.max(height, bitmap.getWidth() * height / Math.max(1, bitmap.getHeight()));
         int start = out.length();
         out.append('\uFFFC');
@@ -376,10 +379,12 @@ final class RichTextRenderer {
     private static final class ColoredUnderlineSpan extends CharacterStyle
             implements LineBackgroundSpan {
         private final int color;
-        private final float textSizePx;
-        ColoredUnderlineSpan(int color, float textSizePx) {
+        private final int fallbackStart;
+        private final int fallbackEnd;
+        ColoredUnderlineSpan(int color, int spanStart, int spanEnd) {
             this.color = color;
-            this.textSizePx = textSizePx;
+            this.fallbackStart = spanStart;
+            this.fallbackEnd = spanEnd;
         }
 
         @Override public void updateDrawState(TextPaint tp) {
@@ -392,27 +397,27 @@ final class RichTextRenderer {
                                              int bottom, CharSequence text, int start, int end,
                                              int lineNumber) {
             if (color == Color.TRANSPARENT) return;
-            // LineBackgroundSpan receives the visual line bounds in start/end. The
-            // span's own range must come from the Spanned text; using the line range
-            // here would underline the entire line.
             final int lineStart = Math.max(0, Math.min(start, text.length()));
             final int lineEnd = Math.max(lineStart, Math.min(end, text.length()));
-            int spanStart = lineStart;
-            int spanEnd = lineEnd;
+            int ownStart = fallbackStart;
+            int ownEnd = fallbackEnd;
             if (text instanceof android.text.Spanned) {
                 android.text.Spanned spanned = (android.text.Spanned) text;
-                int ownStart = spanned.getSpanStart(this);
-                int ownEnd = spanned.getSpanEnd(this);
-                if (ownStart >= 0 && ownEnd >= ownStart) {
-                    spanStart = Math.max(lineStart, ownStart);
-                    spanEnd = Math.min(lineEnd, ownEnd);
+                int measuredStart = spanned.getSpanStart(this);
+                int measuredEnd = spanned.getSpanEnd(this);
+                if (measuredStart >= 0 && measuredEnd >= measuredStart) {
+                    ownStart = measuredStart;
+                    ownEnd = measuredEnd;
                 }
             }
+            int spanStart = Math.max(lineStart, ownStart);
+            int spanEnd = Math.min(lineEnd, ownEnd);
             if (spanEnd <= spanStart) return;
-            Paint meter = new Paint(paint);
-            meter.setTextSize(textSizePx);
-            float startX = left + meter.measureText(text, lineStart, spanStart);
-            float endX = left + meter.measureText(text, lineStart, spanEnd);
+            // Use the paint of the actual line, not a guessed font size. Learning text
+            // can be 13sp/15sp while preview text is 16sp; a fixed size made the blue
+            // line run into the next word on smaller learning text.
+            float startX = left + measureWidth(paint, text, lineStart, spanStart);
+            float endX = left + measureWidth(paint, text, lineStart, spanEnd);
             if (endX <= startX) return;
             int previousColor = paint.getColor();
             Paint.Style previousStyle = paint.getStyle();
@@ -421,6 +426,39 @@ final class RichTextRenderer {
             canvas.drawRect(startX, baseline + 2, endX, baseline + 4, paint);
             paint.setStyle(previousStyle);
             paint.setColor(previousColor);
+        }
+
+        /** Measure only this span's part of a line, including inline replacement spans. */
+        private static float measureWidth(Paint paint, CharSequence text, int from, int to) {
+            float total = 0f;
+            int index = from;
+            while (index < to) {
+                android.text.style.ReplacementSpan replacement = null;
+                if (text instanceof android.text.Spanned) {
+                    android.text.Spanned spanned = (android.text.Spanned) text;
+                    android.text.style.ReplacementSpan[] spans = spanned.getSpans(
+                            index, index + 1, android.text.style.ReplacementSpan.class);
+                    if (spans != null && spans.length > 0) replacement = spans[0];
+                }
+                if (replacement != null) {
+                    total += replacement.getSize(paint, text, index, index + 1, null);
+                    index++;
+                    continue;
+                }
+                int runEnd = index + 1;
+                while (runEnd < to && !hasReplacement(text, runEnd)) runEnd++;
+                total += paint.measureText(text, index, runEnd);
+                index = runEnd;
+            }
+            return total;
+        }
+
+        private static boolean hasReplacement(CharSequence text, int index) {
+            if (!(text instanceof android.text.Spanned)) return false;
+            android.text.Spanned spanned = (android.text.Spanned) text;
+            android.text.style.ReplacementSpan[] spans = spanned.getSpans(
+                    index, index + 1, android.text.style.ReplacementSpan.class);
+            return spans != null && spans.length > 0;
         }
     }
 }

@@ -329,6 +329,17 @@ Verified:
 - HTML SHA-256 remains 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd.
   Course data remains external under /ai/nortu; no HTML changes, no commit/push.
 
+### Underline bounds + handwritten inline spacing (2026-12-03, task-94)
+
+Underline root cause: Android ColoredUnderlineSpan measured every line with a fixed 16sp paint while learning text can be 13sp/15sp. At 13sp the 16sp measurement ran past the span into the following word. The span now stores its own start/end fallback, intersects it with the visual line, measures with the actual line paint, and accounts for inline ReplacementSpan width.
+
+`#<te>`: a real vocabulary entry with code te wins; with no te entry the renderer shows the gender-neutral 他/她 fallback. Preview, learning and help share the same path.
+
+Handwritten spacing: Android inline ImageSpan is about 14dp base * 1.15/1.1 instead of 1.7/1.5 * 16dp; block-based rich text keeps image wordaudio inline with adjacent text instead of flushing a separate vertical control row. Desktop uses the current text line height (1.02x) and reduces image/audio gaps.
+
+Evidence: Android before overrun /tmp/t94-a-under-crop.png; after /tmp/t94-a-under-crop2.png; learning /tmp/t94-a-learn-type-final.png; preview /tmp/t94-a-preview-type.png; spacing before /tmp/t94-a-card-learn1.png; after /tmp/t94-a-card-learn4.png /tmp/t94-a-card-edge.png; help /tmp/t94-a-help-format1.png; desktop before /tmp/t94-d-learn1.png; after /tmp/t94-d-learn4.png; multiline /tmp/t94-d-learn5.png; help table /tmp/t94-d-help-table.png.
+
+Build gates: Android clean /tmp/task94-aclean.log; desktop clean /tmp/task94-dbuild-clean.log; smoke /tmp/task94-smoke1.log and /tmp/task94-smoke2.log PASS. HTML SHA-256 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd; fixtures under /tmp; no HTML, dist APK, course data or commit changes.
 PASS 26 / FAIL 0 / N/A 1 (matrix rows 27).
 
 ### TTS follow-up (2026-11-24)

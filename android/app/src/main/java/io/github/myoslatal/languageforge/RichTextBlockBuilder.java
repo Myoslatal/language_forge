@@ -42,6 +42,7 @@ final class RichTextBlockBuilder {
     private final AudioStore projectAudios;
     private final AudioStore courseAudios;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private MediaPlayer inlinePlayer;
 
     RichTextBlockBuilder(Context context, File projectDirectory, String courseId,
                          VocabularyStore vocabulary, FontStore fonts) {
@@ -51,7 +52,7 @@ final class RichTextBlockBuilder {
         this.vocabulary = vocabulary;
         this.fonts = fonts;
         this.inlineRenderer = new RichTextRenderer(context, projectDirectory, this.courseId,
-                vocabulary, fonts, null);
+                vocabulary, fonts, (file, start, end, label) -> playInlineAudio(file, start, end));
         this.projectImages = new ImageStore(projectDirectory);
         this.courseImages = this.courseId.isEmpty() ? null
                 : new ImageStore(projectDirectory, this.courseId);
@@ -66,9 +67,16 @@ final class RichTextBlockBuilder {
 
     void renderNodes(List<RichText.Node> nodes, LinearLayout host) {
         List<RichText.Node> inline = new ArrayList<>();
-        for (RichText.Node node : nodes) {
+        for (int nodeIndex = 0; nodeIndex < nodes.size(); nodeIndex++) {
+            RichText.Node node = nodes.get(nodeIndex);
             if (node == null) continue;
-            if ("audio".equals(node.kind) || "wordaudio".equals(node.kind)) {
+            if ("wordaudio".equals(node.kind) && isImageWordAudio(node)
+                    && (!inline.isEmpty() || hasFollowingInline(nodes, nodeIndex + 1))) {
+                // Handwritten wordaudio inside a sentence/table cell must stay on the
+                // same visual run as the surrounding text; a separate control row used
+                // to create a large empty line above and below the image.
+                inline.add(node);
+            } else if ("audio".equals(node.kind) || "wordaudio".equals(node.kind)) {
                 flushInline(inline, host);
                 appendAudio(node, host);
             } else if ("table".equals(node.kind)) {
@@ -82,6 +90,45 @@ final class RichTextBlockBuilder {
             }
         }
         flushInline(inline, host);
+    }
+
+    private void playInlineAudio(File file, long start, long end) {
+        if (inlinePlayer != null) {
+            try { inlinePlayer.stop(); } catch (Exception ignored) { }
+            try { inlinePlayer.release(); } catch (Exception ignored) { }
+            inlinePlayer = null;
+        }
+        try {
+            inlinePlayer = new MediaPlayer();
+            inlinePlayer.setDataSource(file.getAbsolutePath());
+            inlinePlayer.prepare();
+            if (start > 0) inlinePlayer.seekTo((int) start);
+            inlinePlayer.setOnCompletionListener(mp -> {
+                mp.release();
+                if (inlinePlayer == mp) inlinePlayer = null;
+            });
+            inlinePlayer.start();
+        } catch (Exception e) {
+            android.util.Log.w("RichAudio", "inline play failed: " + file, e);
+        }
+    }
+
+    private boolean isImageWordAudio(RichText.Node node) {
+        if (!"wordaudio".equals(node.kind)) return false;
+        VocabularyEntry entry = findVocab(node.code);
+        return entry != null && VocabularyEntry.TYPE_IMAGE.equals(entry.type);
+    }
+
+    private boolean hasFollowingInline(List<RichText.Node> nodes, int from) {
+        for (int i = Math.max(0, from); i < nodes.size(); i++) {
+            RichText.Node node = nodes.get(i);
+            if (node == null) continue;
+            if ("break".equals(node.kind) || "table".equals(node.kind)
+                    || "block".equals(node.kind) || "audio".equals(node.kind)
+                    || "wordaudio".equals(node.kind)) return false;
+            return true;
+        }
+        return false;
     }
 
     private void flushInline(List<RichText.Node> nodes, LinearLayout host) {
@@ -202,7 +249,7 @@ final class RichTextBlockBuilder {
             if (imageBitmap != null) {
                 ImageView image = new ImageView(context);
                 image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                int height = dp(38);
+                int height = dp(26);
                 int width = Math.max(dp(32), imageBitmap.getWidth() * height
                         / Math.max(1, imageBitmap.getHeight()));
                 row.addView(image, new LinearLayout.LayoutParams(width, height));
@@ -210,7 +257,7 @@ final class RichTextBlockBuilder {
             } else {
                 row.addView(placeholder("〔手写图缺失〕"));
             }
-            row.addView(new View(context), new LinearLayout.LayoutParams(dp(6), 1));
+            row.addView(new View(context), new LinearLayout.LayoutParams(dp(2), 1));
         }
         File file = MediaFiles.resolveProjectFile(projectDirectory, relative);
         if (file == null || !file.isFile()) {

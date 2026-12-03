@@ -6571,7 +6571,21 @@ void renderLearningModeDialog(App& app) {
   ImGui::EndPopup();
 }
 
-void drawRichInline(App& app, const std::vector<RichNode>& nodes, float scale);
+void drawRichInline(App& app, const std::vector<RichNode>& nodes, float scale, ImU32 underlineColor = 0);
+
+static float inlineHandwrittenHeight(float scale) {
+  // Keep inline drawings close to the surrounding text line; oversized images used
+  // to open a large blank band above and below the body copy.
+  return std::max(15.0f, ImGui::GetTextLineHeight() * 1.02f) * scale;
+}
+
+static void underlineLastItem(ImU32 color) {
+  if (!color) return;
+  const ImVec2 begin = ImGui::GetItemRectMin();
+  const ImVec2 end = ImGui::GetItemRectMax();
+  ImGui::GetWindowDrawList()->AddLine(ImVec2(begin.x, end.y + 2),
+      ImVec2(end.x, end.y + 2), color, 1.5f);
+}
 
 ImFont* richFontFor(App& app, const std::string& code, float size) {
   if (!app.fonts || code.empty()) return nullptr;
@@ -6603,34 +6617,42 @@ ImFont* richFontFor(App& app, const std::string& code, float size) {
   return loaded;
 }
 
-void drawRichNodeInline(App& app, const RichNode& node, float scale) {
+void drawRichNodeInline(App& app, const RichNode& node, float scale,
+                        ImU32 underlineColor = 0) {
   const std::string kind = node.kind;
   if (kind == "text") {
-    if (!node.text.empty()) ImGui::TextUnformatted(node.text.c_str());
+    if (!node.text.empty()) {
+      ImGui::TextUnformatted(node.text.c_str());
+      underlineLastItem(underlineColor);
+    }
     return;
   }
   if (kind == "break") { ImGui::NewLine(); return; }
   if (kind == "raw") {
     ImGui::TextUnformatted(node.text.empty() ? node.raw.c_str() : node.text.c_str());
+    underlineLastItem(underlineColor);
     return;
   }
   if (kind == "word" || kind == "ref") {
     const VocabEntry* entry = app.vocabulary ? app.vocabByTokenCode(node.code) : nullptr;
     if (!entry) {
-      ImGui::TextUnformatted(node.raw.c_str());
+      if (node.code == "te") ImGui::TextUnformatted("他/她");
+      else ImGui::TextUnformatted(node.raw.c_str());
     } else if (entry->type == "image") {
       SDL_Texture* texture = textureForImage(
           app.renderer, app.currentProjectDirectory() / pathFromUtf8(entry->image),
           app.imageTextures);
       if (!texture) ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔手写文字图片缺失〕");
       else {
-        const float h = 24.0f * scale;
+        const float h = inlineHandwrittenHeight(scale);
         const float w = std::max(h, h * static_cast<float>(std::max(1, entry->imageWidth)) /
                                         static_cast<float>(std::max(1, entry->imageHeight)));
         ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2(w, h));
+        underlineLastItem(underlineColor);
       }
     } else {
       ImGui::TextUnformatted(displayName(*entry, app.vocabulary->entries).c_str());
+      underlineLastItem(underlineColor);
     }
     return;
   }
@@ -6652,14 +6674,15 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
               app.imageTextures);
         }
         if (texture) {
-          const float h = 26.0f * scale;
+          const float h = inlineHandwrittenHeight(scale);
           const float w = std::max(h, h * static_cast<float>(std::max(1, entry->imageWidth)) /
                                           static_cast<float>(std::max(1, entry->imageHeight)));
           ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2(w, h));
-          ImGui::SameLine(0, 6);
+          underlineLastItem(underlineColor);
+          ImGui::SameLine(0, 2);
         } else {
           ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔手写图缺失〕");
-          ImGui::SameLine(0, 6);
+          ImGui::SameLine(0, 2);
         }
         label = entry->codes.empty() ? "发音" : entry->codes.front();
       } else {
@@ -6703,9 +6726,9 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
                                       app.audioPlayDuration);
         fraction = std::max(0.0f, std::min(1.0f, fraction));
       }
-      ImGui::SameLine(0, 6);
-      ImGui::ProgressBar(fraction, ImVec2(120, 8), "");
-      ImGui::SameLine(0, 6);
+      ImGui::SameLine(0, 3);
+      ImGui::ProgressBar(fraction, ImVec2(110, 7), "");
+      ImGui::SameLine(0, 3);
       if (duration > 0) ImGui::TextDisabled("%.1fs", duration / 1000.0);
     }
     return;
@@ -6734,7 +6757,7 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
           app.imageTextures);
       if (!texture) ImGui::TextColored(ImVec4(0.8f, 0.35f, 0.05f, 1), "〔图片缺失：%s〕", found->code.c_str());
       else {
-        const float h = 26.0f * scale;
+        const float h = inlineHandwrittenHeight(scale);
         const float w = std::max(h, h * static_cast<float>(std::max(1, found->width)) /
                                         static_cast<float>(std::max(1, found->height)));
         ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2(w, h));
@@ -6750,50 +6773,46 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
           ? IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, (rgb >> 24) & 255)
           : IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255);
       ImGui::PushStyleColor(ImGuiCol_Text, value);
-      drawRichInline(app, node.children, scale);
+      drawRichInline(app, node.children, scale, underlineColor);
       ImGui::PopStyleColor();
     } else if (name == "size") {
       const float size = std::max(10.0f, ImGui::GetFontSize() *
           std::max(0.2f, std::min(5.0f, node.number)));
       ImGui::PushFont(nullptr, size);
-      drawRichInline(app, node.children, scale);
+      drawRichInline(app, node.children, scale, underlineColor);
       ImGui::PopFont();
     } else if (name == "title") {
       const int level = std::max(1, std::min(6, static_cast<int>(node.number)));
       const float size = ImGui::GetFontSize() *
           (level == 1 ? 1.6f : level == 2 ? 1.45f : level == 3 ? 1.28f : 1.15f);
       ImGui::PushFont(nullptr, size);
-      drawRichInline(app, node.children, scale);
+      drawRichInline(app, node.children, scale, underlineColor);
       ImGui::PopFont();
     } else if (name == "strong" || name == "b") {
       const float size = ImGui::GetFontSize();
       if (app.richBoldFont) ImGui::PushFont(app.richBoldFont, size);
       else ImGui::PushFont(nullptr, size * 1.04f);
-      drawRichInline(app, node.children, scale);
+      drawRichInline(app, node.children, scale, underlineColor);
       ImGui::PopFont();
     } else if (name == "i") {
       const float size = ImGui::GetFontSize();
       if (app.richItalicFont) ImGui::PushFont(app.richItalicFont, size);
-      drawRichInline(app, node.children, scale);
+      drawRichInline(app, node.children, scale, underlineColor);
       if (app.richItalicFont) ImGui::PopFont();
     } else if (name == "font") {
       const float size = ImGui::GetFontSize();
       ImFont* font = richFontFor(app, node.code, size);
       if (font) ImGui::PushFont(font, size);
-      drawRichInline(app, node.children, scale);
+      drawRichInline(app, node.children, scale, underlineColor);
       if (font) ImGui::PopFont();
     } else if (name == "underline") {
-      const ImVec2 begin = ImGui::GetCursorScreenPos();
-      drawRichInline(app, node.children, scale);
-      const ImVec2 end = ImGui::GetItemRectMax();
       unsigned long rgb = std::strtoul(node.color.c_str(), nullptr, 16);
       const ImU32 color = node.color.size() == 8
           ? IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, (rgb >> 24) & 255)
           : IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255);
-      ImGui::GetWindowDrawList()->AddLine(ImVec2(begin.x, end.y + 2),
-          ImVec2(end.x, end.y + 2), color, 1.5f);
+      drawRichInline(app, node.children, scale, color);
     } else {
-      drawRichInline(app, node.children, scale);
+      drawRichInline(app, node.children, scale, underlineColor);
     }
     return;
   }
@@ -6821,7 +6840,7 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
         ImVec2(childWidth, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 6);
     if (node.children.empty()) ImGui::TextUnformatted(node.raw.c_str());
-    else drawRichInline(app, node.children, scale);
+    else drawRichInline(app, node.children, scale, underlineColor);
     ImGui::EndChild();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
@@ -6870,7 +6889,8 @@ void drawRichNodeInline(App& app, const RichNode& node, float scale) {
   ImGui::TextUnformatted(node.raw.c_str());
 }
 
-void drawRichInline(App& app, const std::vector<RichNode>& nodes, float scale) {
+void drawRichInline(App& app, const std::vector<RichNode>& nodes, float scale,
+                    ImU32 underlineColor) {
   bool lineStart = true;
   for (const auto& node : nodes) {
     if (node.kind == "break") {
@@ -6879,7 +6899,7 @@ void drawRichInline(App& app, const std::vector<RichNode>& nodes, float scale) {
       continue;
     }
     if (!lineStart) ImGui::SameLine(0, 0);
-    drawRichNodeInline(app, node, scale);
+    drawRichNodeInline(app, node, scale, underlineColor);
     lineStart = false;
   }
 }
