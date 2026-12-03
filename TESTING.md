@@ -287,6 +287,48 @@ Evidence:
 - HTML SHA-256 unchanged: 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd.
   Course data remains external under /ai/nortu; no HTML changes, no commit/push.
 
+### Rich-text editor syntax highlighting audit (2026-12-03, task-93)
+
+Audit result — rich fields now receive the same blue #<> token highlight and colored
+parameter underlines on both platforms. Token-bound fields (sentence, choice/listen/cloze
+prompts and options) keep their existing token highlighter and are not double-attached.
+
+Android rich fields attached through RichTextSyntaxHighlighter:
+- explain, arrange prompt, match prompt/sides, listen prompt, card definition/detail,
+  dialog prompt/who/text, reading passage/prompt, cloze text, custom body/prompt;
+- dynamically created card examples, match pairs and dialog rows are attached at creation;
+- token fields continue through TokenBinding.applyTokenHighlights.
+- Deliberately not attached: card word/pronunciation (rendered plain), type/reading answer
+  lists (plain line lists), TTS engine/language, custom label, search/import/path fields.
+
+Desktop rich fields now call drawRichAutoMultiline:
+- explain, cloze text, reading passage/prompt, card def/detail, card examples, dialog
+  prompt/text, match prompt, custom body/prompt, listen prompt, arrange prompt, cloze prompt;
+- dynamic card examples and dialog text are field-level rich widgets; token fields keep
+  drawTokenField.
+- Deliberately not highlighted: card word/pron, dialog speaker name, answer lists, TTS
+  language/engine, custom label, warnings, search/import/path inputs.
+
+Verified:
+- Android card editor: word/pron unhighlighted; definition, detail and dynamic examples show
+  blue tokens plus orange/red/pale-green parameter underlines:
+  /tmp/t93-a-card-editor.png.
+- Android match prompt is highlighted (dynamic match editor):
+  /tmp/t93-a-dialog.png.
+- Android save/reopen retains highlighting: /tmp/t93-a-reopen.png; IME insertion into a rich
+  field updates highlighting without losing the cursor: /tmp/t93-a-ime.png.
+- Desktop card editor definition/detail/token fields: /tmp/t93-d-card-edit-fields.png;
+  dynamic card examples: /tmp/t93-d-card-examples.png.
+- Desktop match prompt: /tmp/t93-d-dialog-fields.png; desktop dialog prompt:
+  /tmp/t93-d-dialog2.png. Plain word/pronunciation fields remain unhighlighted.
+- All audited fields remain multiline and wrap as before; Android save/reopen regression
+  was exercised after the highlighter was attached.
+- Clean Android build/install: /tmp/task93-aclean.log (no FATAL); clean desktop:
+  /tmp/task93-dbuild-clean.log; smoke x2 PASS: /tmp/task93-smoke1.log,
+  /tmp/task93-smoke2.log.
+- HTML SHA-256 remains 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd.
+  Course data remains external under /ai/nortu; no HTML changes, no commit/push.
+
 PASS 26 / FAIL 0 / N/A 1 (matrix rows 27).
 
 ### TTS follow-up (2026-11-24)

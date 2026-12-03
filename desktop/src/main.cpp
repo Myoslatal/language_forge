@@ -339,6 +339,111 @@ static bool drawAutoMultiline(const char* id, char* buffer, std::size_t size,
                                    ImGuiInputTextFlags_NoHorizontalScroll);
 }
 
+static bool drawRichAutoMultiline(const char* id, char* buffer, std::size_t size,
+                                  int minLines = 1, float fixedWidth = -1.0f) {
+  if (!buffer || size == 0) return false;
+  const std::string value(buffer);
+  int lines = std::max(1, minLines);
+  std::size_t start = 0;
+  const float width = fixedWidth > 0.0f ? fixedWidth
+      : std::max(120.0f, ImGui::GetContentRegionAvail().x - 18.0f);
+  while (start <= value.size()) {
+    const std::size_t newline = value.find('\n', start);
+    const std::string line = value.substr(start, newline == std::string::npos
+        ? std::string::npos : newline - start);
+    const float textWidth = ImGui::CalcTextSize(line.c_str()).x;
+    lines += static_cast<int>(std::max(0.0f, textWidth - 1.0f) / width);
+    if (newline == std::string::npos) break;
+    start = newline + 1;
+  }
+  const float height = ImGui::GetTextLineHeightWithSpacing() * std::max(1, lines)
+      + ImGui::GetStyle().FramePadding.y * 2.0f;
+  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+  const bool changed = ImGui::InputTextMultiline(
+      id, buffer, size, ImVec2(fixedWidth > 0.0f ? fixedWidth : -1.0f, height),
+      ImGuiInputTextFlags_NoHorizontalScroll);
+  ImGui::PopStyleColor();
+
+  const ImVec2 fieldMin = ImGui::GetItemRectMin();
+  const ImVec2 fieldMax = ImGui::GetItemRectMax();
+  const ImVec2 pad = ImGui::GetStyle().FramePadding;
+  const float maxX = fieldMax.x - pad.x;
+  const float lineH = ImGui::GetTextLineHeight();
+  const ImU32 normal = ImGui::GetColorU32(ImGuiCol_Text);
+  const ImU32 accent = IM_COL32(47, 111, 235, 255);
+  const std::string text(buffer);
+  std::vector<std::pair<int, int>> tokens;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] != '#') continue;
+    std::size_t open = i + 1;
+    while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open]))) ++open;
+    if (open >= text.size() || text[open] != '<') continue;
+    std::size_t close = text.find('>', open + 1);
+    if (close == std::string::npos) break;
+    tokens.push_back({static_cast<int>(i), static_cast<int>(close + 1)});
+    i = close;
+  }
+  struct PreviewColor { int start; int end; ImU32 color; };
+  std::vector<PreviewColor> colors;
+  auto addColor = [&](std::size_t startIndex, std::size_t endIndex) {
+    if (endIndex <= startIndex) return;
+    const std::string hex = text.substr(startIndex, endIndex - startIndex);
+    if (hex.size() != 6 && hex.size() != 8) return;
+    unsigned long value = std::strtoul(hex.c_str(), nullptr, 16);
+    const ImU32 color = hex.size() == 8
+        ? IM_COL32((value >> 16) & 255, (value >> 8) & 255, value & 255, (value >> 24) & 255)
+        : IM_COL32((value >> 16) & 255, (value >> 8) & 255, value & 255, 255);
+    colors.push_back({static_cast<int>(startIndex), static_cast<int>(endIndex), color});
+  };
+  const char* prefixes[] = {"#<color#", "#<underline#", "#<block#"};
+  for (const char* prefix : prefixes) {
+    std::size_t at = 0;
+    while ((at = text.find(prefix, at)) != std::string::npos) {
+      const std::size_t hexStart = at + std::strlen(prefix);
+      const std::size_t hexEnd = text.find('#', hexStart);
+      addColor(hexStart, hexEnd);
+      if (std::strcmp(prefix, "#<block#") == 0 && hexEnd != std::string::npos) {
+        addColor(hexEnd + 1, text.find('#', hexEnd + 1));
+      }
+      at += std::strlen(prefix);
+    }
+  }
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  std::size_t index = 0;
+  float x = fieldMin.x + pad.x;
+  float y = fieldMin.y + pad.y;
+  while (index < text.size()) {
+    unsigned char lead = static_cast<unsigned char>(text[index]);
+    std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : 4;
+    length = std::min(length, text.size() - index);
+    const std::string glyph = text.substr(index, length);
+    if (glyph == "\n") { x = fieldMin.x + pad.x; y += lineH; index += length; continue; }
+    const float glyphWidth = ImGui::CalcTextSize(glyph.c_str()).x;
+    if (x + glyphWidth > maxX && x > fieldMin.x + pad.x) {
+      x = fieldMin.x + pad.x;
+      y += lineH;
+    }
+    bool highlighted = false;
+    for (const auto& token : tokens) {
+      if (static_cast<int>(index) >= token.first && static_cast<int>(index) < token.second) {
+        highlighted = true; break;
+      }
+    }
+    draw->AddText(ImVec2(x, y), highlighted ? accent : normal, glyph.c_str());
+    for (const auto& color : colors) {
+      if (static_cast<int>(index) == color.start) {
+        draw->AddLine(ImVec2(x, y + lineH - 1),
+            ImVec2(x + glyphWidth * static_cast<float>(color.end - color.start), y + lineH - 1),
+            color.color, 1.5f);
+        break;
+      }
+    }
+    x += glyphWidth;
+    index += length;
+  }
+  return changed;
+}
+
 struct App {
   std::unique_ptr<Store> store;
   SDL_Window* window = nullptr;
@@ -5406,17 +5511,17 @@ void renderQuestionEditor(App& app) {
   }
   app.drawQuestionImageEditor();
   ImGui::TextUnformatted("解析（答完后显示）");
-  if (ImGui::InputTextMultiline("##question_explain", app.explainInput,
-                                sizeof(app.explainInput), ImVec2(-1, 70))) {
+  if (drawRichAutoMultiline("##question_explain", app.explainInput,
+                            sizeof(app.explainInput), 3)) {
     app.questionDirty = true;
   }
   if (app.editQuestion.type == "cloze") {
     ImGui::TextUnformatted("填空正文（用 {} 标记空格）");
-    if (ImGui::InputTextMultiline("##cloze_text", app.clozeTextInput,
-                                  sizeof(app.clozeTextInput), ImVec2(-1, 100))) app.questionDirty = true;
+    if (drawRichAutoMultiline("##cloze_text", app.clozeTextInput,
+                              sizeof(app.clozeTextInput), 4)) app.questionDirty = true;
     ImGui::TextUnformatted("问题/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (drawAutoMultiline("##cloze_prompt", app.clozePromptInput, sizeof(app.clozePromptInput), 2)) app.questionDirty = true;
+    if (drawRichAutoMultiline("##cloze_prompt", app.clozePromptInput, sizeof(app.clozePromptInput), 2)) app.questionDirty = true;
     if (ImGui::Button("题干选词##cloze_prompt_pick", ImVec2(100, 26))) {
       app.pickerForClozeWord = true;
       app.pickerForChoiceOption = false;
@@ -5463,15 +5568,15 @@ void renderQuestionEditor(App& app) {
   }
   if (app.editQuestion.type == "reading") {
     ImGui::TextUnformatted("短文正文（可换行）");
-    if (ImGui::InputTextMultiline("##reading_passage", app.readingPassageInput,
-                                  sizeof(app.readingPassageInput), ImVec2(-1, 120))) app.questionDirty = true;
+    if (drawRichAutoMultiline("##reading_passage", app.readingPassageInput,
+                              sizeof(app.readingPassageInput), 5)) app.questionDirty = true;
     ImGui::TextUnformatted("作答方式");
     if (ImGui::Combo("##reading_mode", &app.readingMode, "选项\0输入答案\0")) {
       app.questionDirty = true;
     }
     ImGui::TextUnformatted("问题/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (drawAutoMultiline("##reading_prompt", app.readingPromptInput,
+    if (drawRichAutoMultiline("##reading_prompt", app.readingPromptInput,
                          sizeof(app.readingPromptInput))) app.questionDirty = true;
     if (app.readingMode == 1) {
       ImGui::TextUnformatted("可接受答案（一行一个）");
@@ -5555,9 +5660,9 @@ void renderQuestionEditor(App& app) {
     ImGui::SetNextItemWidth(-1);
     if (drawAutoMultiline("##card_pron", app.cardPronInput, sizeof(app.cardPronInput))) app.questionDirty = true;
     ImGui::TextUnformatted("释义");
-    if (ImGui::InputTextMultiline("##card_def", app.cardDefInput, sizeof(app.cardDefInput), ImVec2(-1, 70))) app.questionDirty = true;
+    if (drawRichAutoMultiline("##card_def", app.cardDefInput, sizeof(app.cardDefInput), 3)) app.questionDirty = true;
     ImGui::TextUnformatted("补充说明");
-    if (ImGui::InputTextMultiline("##card_detail", app.cardDetailInput, sizeof(app.cardDetailInput), ImVec2(-1, 80))) app.questionDirty = true;
+    if (drawRichAutoMultiline("##card_detail", app.cardDetailInput, sizeof(app.cardDetailInput), 3)) app.questionDirty = true;
     if (ImGui::Button("从词库生成卡片##card_pick", ImVec2(160, 28))) {
       app.pickerForCardWord = true;
       app.pickerForListenOption = false;
@@ -5573,10 +5678,10 @@ void renderQuestionEditor(App& app) {
       std::snprintf(l, sizeof(l), "%s", ex.l.c_str());
       std::snprintf(z, sizeof(z), "%s", ex.z.c_str());
       ImGui::SetNextItemWidth(360);
-      if (drawAutoMultiline("##card_ex_l", l, sizeof(l))) { ex.l = l; app.questionDirty = true; }
+      if (drawRichAutoMultiline("##card_ex_l", l, sizeof(l))) { ex.l = l; app.questionDirty = true; }
       ImGui::SameLine();
       ImGui::SetNextItemWidth(360);
-      if (drawAutoMultiline("##card_ex_z", z, sizeof(z))) { ex.z = z; app.questionDirty = true; }
+      if (drawRichAutoMultiline("##card_ex_z", z, sizeof(z))) { ex.z = z; app.questionDirty = true; }
       ImGui::SameLine();
       if (ImGui::Button("×##card_ex_del", ImVec2(26, 22))) {
         app.editQuestion.card.examples.erase(app.editQuestion.card.examples.begin() + i);
@@ -5624,7 +5729,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "dialog") {
     ImGui::TextUnformatted("题干/提示");
     ImGui::SetNextItemWidth(-1);
-    if (drawAutoMultiline("##dialog_prompt",
+    if (drawRichAutoMultiline("##dialog_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }
@@ -5643,8 +5748,8 @@ void renderQuestionEditor(App& app) {
       }
       ImGui::SameLine();
       ImGui::SetNextItemWidth(430);
-      if (drawAutoMultiline("##dialog_text", text,
-                                   sizeof(text))) {
+      if (drawRichAutoMultiline("##dialog_text", text,
+                                   sizeof(text), 1, 430.0f)) {
         line.text = text;
         app.questionDirty = true;
       }
@@ -5703,7 +5808,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "listen") {
     ImGui::TextUnformatted("题干/说明（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (drawAutoMultiline("##listen_prompt",
+    if (drawRichAutoMultiline("##listen_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }
@@ -5864,7 +5969,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "match") {
     ImGui::TextUnformatted("配对说明/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (drawAutoMultiline("##match_prompt",
+    if (drawRichAutoMultiline("##match_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }
@@ -5937,13 +6042,13 @@ void renderQuestionEditor(App& app) {
       app.questionDirty = true;
     }
     ImGui::TextUnformatted("正文 / 讲解（可留空）");
-    if (ImGui::InputTextMultiline("##custom_body", app.customBodyInput,
-                                  sizeof(app.customBodyInput), ImVec2(-1, 110))) {
+    if (drawRichAutoMultiline("##custom_body", app.customBodyInput,
+                              sizeof(app.customBodyInput), 4)) {
       app.questionDirty = true;
     }
     ImGui::TextUnformatted("问题/题干（可选）");
     ImGui::SetNextItemWidth(-1);
-    if (drawAutoMultiline("##custom_prompt", app.customPromptInput,
+    if (drawRichAutoMultiline("##custom_prompt", app.customPromptInput,
                          sizeof(app.customPromptInput))) {
       app.questionDirty = true;
     }
@@ -6039,7 +6144,7 @@ void renderQuestionEditor(App& app) {
   if (app.editQuestion.type == "arrange") {
     ImGui::TextUnformatted("题干/释义（必填）");
     ImGui::SetNextItemWidth(-1);
-    if (drawAutoMultiline("##arrange_prompt",
+    if (drawRichAutoMultiline("##arrange_prompt",
                                  app.arrangePromptInput, sizeof(app.arrangePromptInput))) {
       app.questionDirty = true;
     }

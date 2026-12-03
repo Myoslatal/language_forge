@@ -910,6 +910,7 @@ public class QuestionEditorActivity extends ForgeActivity {
         if (sentenceView != null) sentenceView.setVisibility(View.GONE);
         updateAudioUi();
         configureMultilineFields(findViewById(R.id.question_editor_root));
+        attachRichSyntaxHighlights();
         addEditorPreviewTabs();
     }
 
@@ -973,6 +974,14 @@ public class QuestionEditorActivity extends ForgeActivity {
             for (int i = 0; i < group.getChildCount(); i++) {
                 collectPreviewFields(group.getChildAt(i), renderer, output, count);
             }
+        }
+    }
+
+    private void attachRichSyntaxHighlights() {
+        for (EditText field : new EditText[]{explainInput, arrangePrompt, matchPrompt,
+                listenPrompt, cardDef, cardDetail, dialogPrompt, readingPassage, readingPrompt,
+                clozeText, customBody, customPrompt}) {
+            RichTextSyntaxHighlighter.attach(field);
         }
     }
 
@@ -2601,6 +2610,8 @@ public class QuestionEditorActivity extends ForgeActivity {
                 public void afterTextChanged(android.text.Editable s){}
             });
             row.addView(z, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            RichTextSyntaxHighlighter.attach(l);
+            RichTextSyntaxHighlighter.attach(z);
             ForgeButton remove = new ForgeButton(this); remove.setAllCaps(false); remove.setText("×");
             remove.setOnClickListener(v -> { editExamples.remove(index); renderCardExamples(); });
             row.addView(remove);
@@ -2671,6 +2682,7 @@ public class QuestionEditorActivity extends ForgeActivity {
                 public void onTextChanged(CharSequence s,int a,int b,int c){ line.who = s.toString(); dirty = true; }
                 public void afterTextChanged(android.text.Editable s){}
             });
+            RichTextSyntaxHighlighter.attach(who);
             row.addView(who, new LinearLayout.LayoutParams(dp(84),
                     ViewGroup.LayoutParams.WRAP_CONTENT));
             EditText text = new EditText(this);
@@ -2681,6 +2693,7 @@ public class QuestionEditorActivity extends ForgeActivity {
                 public void onTextChanged(CharSequence s,int a,int b,int c){ line.text = s.toString(); dirty = true; }
                 public void afterTextChanged(android.text.Editable s){}
             });
+            RichTextSyntaxHighlighter.attach(text);
             row.addView(text, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             ForgeButton remove = small("×");
