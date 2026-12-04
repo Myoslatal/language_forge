@@ -2409,9 +2409,7 @@ public class LearningActivity extends ForgeActivity {
                     int width = Math.max(dp(20), bitmap.getWidth() * height / Math.max(1, bitmap.getHeight()));
                     android.graphics.drawable.BitmapDrawable drawable =
                             new android.graphics.drawable.BitmapDrawable(getResources(), bitmap);
-                    drawable.setBounds(0, 0, width, height);
-                    result.setSpan(new android.text.style.ImageSpan(drawable,
-                            android.text.style.ImageSpan.ALIGN_BASELINE), start, end,
+                    result.setSpan(new RichImageSpan(drawable, width, height), start, end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
             } else if (!selfTest) {

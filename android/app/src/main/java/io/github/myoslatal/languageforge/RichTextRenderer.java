@@ -261,8 +261,7 @@ final class RichTextRenderer {
         int start = out.length();
         out.append('\uFFFC');
         BitmapDrawable drawable = new BitmapDrawable(context.getResources(), bitmap);
-        drawable.setBounds(0, 0, width, height);
-        out.setSpan(new ImageSpan(drawable, ImageSpan.ALIGN_BASELINE), start, start + 1,
+        out.setSpan(new RichImageSpan(drawable, width, height), start, start + 1,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 

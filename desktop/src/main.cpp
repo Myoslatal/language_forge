@@ -8312,9 +8312,13 @@ void renderLearning(App& app) {
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.43f, 0.92f, 0.18f));
             bool clicked = false;
             if (isImage && sentenceTexture) {
+              const float imageH = std::max(16.0f, ImGui::GetTextLineHeight() * 1.08f);
+              const float imageW = std::max(imageH, imageH *
+                  static_cast<float>(std::max(1, entry->imageWidth)) /
+                  static_cast<float>(std::max(1, entry->imageHeight)));
               ImGui::PushID(static_cast<int>(si));
               clicked = ImGui::ImageButton("##sentence_image",
-                  reinterpret_cast<ImTextureID>(sentenceTexture), ImVec2(26, 26));
+                  reinterpret_cast<ImTextureID>(sentenceTexture), ImVec2(imageW, imageH));
               ImGui::PopID();
               if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
             } else {
@@ -8342,7 +8346,11 @@ void renderLearning(App& app) {
             if (!isImage) ImGui::PopStyleColor();
           } else {
             if (isImage && sentenceTexture) {
-              ImGui::Image(reinterpret_cast<ImTextureID>(sentenceTexture), ImVec2(26, 26));
+              const float imageH = std::max(16.0f, ImGui::GetTextLineHeight() * 1.08f);
+              const float imageW = std::max(imageH, imageH *
+                  static_cast<float>(std::max(1, entry->imageWidth)) /
+                  static_cast<float>(std::max(1, entry->imageHeight)));
+              ImGui::Image(reinterpret_cast<ImTextureID>(sentenceTexture), ImVec2(imageW, imageH));
               if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
             } else {
               ImGui::TextUnformatted(name.c_str());
@@ -8352,9 +8360,22 @@ void renderLearning(App& app) {
           ImGui::SameLine(0, 4);
         }
       } else {
-        ImGui::TextUnformatted(segment.text.c_str());
-        sentenceEndX = std::max(sentenceEndX, ImGui::GetItemRectMax().x);
-        ImGui::SameLine(0, 0);
+        std::size_t textStart = 0;
+        bool endedWithNewline = false;
+        while (textStart <= segment.text.size()) {
+          const std::size_t newline = segment.text.find('\n', textStart);
+          const std::string line = segment.text.substr(textStart, newline == std::string::npos
+              ? std::string::npos : newline - textStart);
+          if (!line.empty()) {
+            ImGui::TextUnformatted(line.c_str());
+            sentenceEndX = std::max(sentenceEndX, ImGui::GetItemRectMax().x);
+          }
+          if (newline == std::string::npos) break;
+          ImGui::NewLine();
+          endedWithNewline = true;
+          textStart = newline + 1;
+        }
+        if (!endedWithNewline) ImGui::SameLine(0, 0);
       }
     }
     ImGui::NewLine();

@@ -340,6 +340,21 @@ Handwritten spacing: Android inline ImageSpan is about 14dp base * 1.15/1.1 inst
 Evidence: Android before overrun /tmp/t94-a-under-crop.png; after /tmp/t94-a-under-crop2.png; learning /tmp/t94-a-learn-type-final.png; preview /tmp/t94-a-preview-type.png; spacing before /tmp/t94-a-card-learn1.png; after /tmp/t94-a-card-learn4.png /tmp/t94-a-card-edge.png; help /tmp/t94-a-help-format1.png; desktop before /tmp/t94-d-learn1.png; after /tmp/t94-d-learn4.png; multiline /tmp/t94-d-learn5.png; help table /tmp/t94-d-help-table.png.
 
 Build gates: Android clean /tmp/task94-aclean.log; desktop clean /tmp/task94-dbuild-clean.log; smoke /tmp/task94-smoke1.log and /tmp/task94-smoke2.log PASS. HTML SHA-256 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd; fixtures under /tmp; no HTML, dist APK, course data or commit changes.
+### Choice-question handwritten image top clipping (2026-12-04, task-95)
+
+The choice-sentence path built ImageSpan.ALIGN_BASELINE images at 1.4x the 22sp text size. The drawable extended above the font ascent, but the TextView line metrics only used the font ascent, so the top of tall drawings could be clipped/laid under the previous line.
+
+Fix: a new RichImageSpan (ReplacementSpan) expands Paint.FontMetricsInt ascent/top to the full drawing height and draws the drawable bottom on the baseline. It is used by the choice sentence renderer, RichTextRenderer (card/help/table/preview) and the editor token image preview. Width still follows the source aspect ratio, so tall and wide drawings stay complete without a huge blank line.
+
+Desktop: choice-sentence images use line-height-based aspect widths instead of a fixed 26x26 squash, and segment newlines now start a real second line. The image is never clipped by ImGui.
+
+Evidence:
+- Android before: /tmp/t95-a-before.png; after, tall + wide + square + two-line sentence: /tmp/t95-a-final.png; before/after crop: /tmp/t95-compare.png.
+- Android underline regression after the ReplacementSpan change: /tmp/t95-a-underline-regression.png.
+- Android editor choice-question image preview + save/reopen: /tmp/t95-a-editor.png, /tmp/t95-a-editor-reopen.png.
+- Desktop before (fixed 26x26) / after (aspect + line break): /tmp/t95-d-before.png, /tmp/t95-d-final.png.
+- Android clean debug build/install: /tmp/task95-aclean.log; desktop clean Release: /tmp/task95-dbuild-clean.log; smoke x2 PASS: /tmp/task95-smoke1.log, /tmp/task95-smoke2.log.
+- HTML SHA-256 remains 7c1f30f8b37f7b4b91dd31ae1f63032f10e10b9ccdb516b6045a4228e39643dd. Fixtures live under /tmp; no HTML, dist APK, course data or commit changes.
 PASS 26 / FAIL 0 / N/A 1 (matrix rows 27).
 
 ### TTS follow-up (2026-11-24)

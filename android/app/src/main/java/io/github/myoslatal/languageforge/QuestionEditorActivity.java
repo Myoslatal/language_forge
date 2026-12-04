@@ -1113,8 +1113,9 @@ public class QuestionEditorActivity extends ForgeActivity {
         int width = Math.max(dp(18), bitmap.getWidth() * height / Math.max(1, bitmap.getHeight()));
         int start = preview.length();
         preview.append("\uFFFC");
-        Bitmap scaled = Bitmap.createScaledBitmap(bitmap, width, height, true);
-        preview.setSpan(new ImageSpan(this, scaled, ImageSpan.ALIGN_BASELINE),
+        android.graphics.drawable.BitmapDrawable drawable =
+                new android.graphics.drawable.BitmapDrawable(getResources(), bitmap);
+        preview.setSpan(new RichImageSpan(drawable, width, height),
                 start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
